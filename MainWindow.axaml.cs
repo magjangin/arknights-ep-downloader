@@ -14,6 +14,7 @@ public partial class MainWindow : Window
 {
     private readonly MsrApiClient _api = new();
     private readonly OggDownloadService _downloader;
+    private readonly TitleLocalizationService _titleLocalizer;
     private readonly Dictionary<string, Bitmap> _coverCache = new(StringComparer.OrdinalIgnoreCase);
 
     private List<SongCatalogItem> _allSongs = [];
@@ -21,15 +22,19 @@ public partial class MainWindow : Window
     private SongCatalogItem? _currentSong;
     private CancellationTokenSource? _downloadCts;
     private CancellationTokenSource? _previewCts;
+    private CancellationTokenSource? _titleTranslateCts;
     private bool _isDownloading;
+    private bool _suppressSelectionChanged;
 
     public MainWindow()
     {
         InitializeComponent();
         _downloader = new OggDownloadService(_api);
+        _titleLocalizer = new TitleLocalizationService(_downloader.Translator);
 
         var defaultDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Downloads",
             "Arknights_EP_OGG");
         OutputDirBox.Text = defaultDir;
 
@@ -47,6 +52,7 @@ public partial class MainWindow : Window
         {
             _downloadCts?.Cancel();
             _previewCts?.Cancel();
+            _titleTranslateCts?.Cancel();
             foreach (var bmp in _coverCache.Values) bmp.Dispose();
             _coverCache.Clear();
             _api.Dispose();
@@ -60,11 +66,16 @@ public partial class MainWindow : Window
         try
         {
             _allSongs = await _api.FetchCatalogAsync();
+            _titleLocalizer.ApplyKnownTranslations(_allSongs);
             var epCnt = _allSongs.Count(x => !x.IsOst);
             var ostCnt = _allSongs.Count(x => x.IsOst);
             StatusText.Text = $"총 {_allSongs.Count}곡 로드됨 (EP {epCnt} / OST {ostCnt})";
             AppendLog($"Monster Siren Records 카탈로그 로드 완료: 총 {_allSongs.Count}곡 (EP {epCnt}, OST {ostCnt})");
             ApplyFilter();
+
+            _titleTranslateCts?.Cancel();
+            _titleTranslateCts = new CancellationTokenSource();
+            _ = TranslateMissingTitlesInBackgroundAsync(_allSongs, _titleTranslateCts.Token);
         }
         catch (Exception ex)
         {
@@ -93,16 +104,68 @@ public partial class MainWindow : Window
 
         if (!string.IsNullOrEmpty(query))
         {
-            seq = seq.Where(x =>
-                x.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                x.AlbumName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                x.Artists.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                x.Cid.Contains(query, StringComparison.OrdinalIgnoreCase));
+            var compactQuery = query.Replace(" ", "");
+            seq = seq.Where(x => x.MatchesQuery(query, compactQuery));
         }
 
+        var selectedCids = SongList.SelectedItems?
+            .OfType<SongCatalogItem>()
+            .Select(x => x.Cid)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         _filteredSongs = seq.ToList();
-        SongList.ItemsSource = _filteredSongs;
+        _suppressSelectionChanged = true;
+        try
+        {
+            SongList.ItemsSource = _filteredSongs;
+
+            if (selectedCids is { Count: > 0 } && SongList.SelectedItems is not null)
+            {
+                foreach (var song in _filteredSongs)
+                {
+                    if (selectedCids.Contains(song.Cid))
+                        SongList.SelectedItems.Add(song);
+                }
+            }
+        }
+        finally
+        {
+            _suppressSelectionChanged = false;
+        }
+
         UpdateSelectionCounts();
+    }
+
+    private async Task TranslateMissingTitlesInBackgroundAsync(List<SongCatalogItem> songs, CancellationToken ct)
+    {
+        try
+        {
+            var added = await _titleLocalizer.TranslateMissingCjkAsync(
+                songs,
+                onBatchApplied: () => Dispatcher.UIThread.Post(() =>
+                {
+                    if (ct.IsCancellationRequested) return;
+                    // ItemsSource를 재할당하지 않고 각 항목의 PropertyChanged만 발생시켜 스크롤 위치를 유지
+                    _titleLocalizer.ApplyKnownTranslations(songs);
+                    if (_currentSong is not null)
+                    {
+                        SongTitleText.Text = _currentSong.DisplayName;
+                        AlbumInfoText.Text = $"[{_currentSong.KindTag}] {_currentSong.DisplayAlbumName}  |  {_currentSong.Artists}";
+                    }
+                }),
+                ct);
+
+            if (added > 0 && !ct.IsCancellationRequested)
+            {
+                Dispatcher.UIThread.Post(() =>
+                    AppendLog($"[제목 번역] 미등록 중문/일문 제목 {added}건 한국어 캐시 저장 완료"));
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            // 백그라운드 제목 번역 실패 시 내장 사전 + 기존 캐시로 정상 동작 유지
+        }
     }
 
     private void UpdateSelectionCounts()
@@ -163,6 +226,8 @@ public partial class MainWindow : Window
 
     private async void OnSongSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
+        if (_suppressSelectionChanged) return;
+
         _currentSong = SongList.SelectedItem as SongCatalogItem;
         UpdateSelectionCounts();
 
@@ -179,8 +244,8 @@ public partial class MainWindow : Window
         }
 
         var item = _currentSong;
-        SongTitleText.Text = item.Name;
-        AlbumInfoText.Text = $"[{item.KindTag}] {item.AlbumName}  |  {item.Artists}";
+        SongTitleText.Text = item.DisplayName;
+        AlbumInfoText.Text = $"[{item.KindTag}] {item.DisplayAlbumName}  |  {item.Artists}";
         DetailInfoText.Text = $"CID: {item.Cid}  |  상세 정보 조회 중...";
 
         _previewCts?.Cancel();

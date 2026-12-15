@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:models="using:ArknightsEpDownloader.Models"
         x:Class="ArknightsEpDownloader.MainWindow"
         Title="Arknights EP Downloader (Monster Siren → OGG)"
         Icon="/Assets/app.ico"
@@ -18,7 +19,7 @@
 
     <!-- 필터 바 -->
     <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-      <TextBox x:Name="SearchBox" Grid.Column="0" PlaceholderText="곡명 / 앨범명 / 아티스트 검색..." TextChanged="OnFilterChanged" />
+      <TextBox x:Name="SearchBox" Grid.Column="0" PlaceholderText="곡명(한국어/원제) / 앨범명 / 아티스트 검색..." TextChanged="OnFilterChanged" />
       <ComboBox x:Name="KindFilterBox" Grid.Column="1" Width="170" SelectedIndex="1" SelectionChanged="OnFilterChanged">
         <ComboBoxItem Content="전체 (EP + OST)" />
         <ComboBoxItem Content="EP만 (OST 제외)" />
@@ -34,7 +35,13 @@
       <!-- 좌측 곡 목록 -->
       <Grid Grid.Column="0" RowDefinitions="*,Auto" RowSpacing="6">
         <ListBox x:Name="SongList" Grid.Row="0" SelectionMode="Multiple" SelectionChanged="OnSongSelectionChanged"
-                 Background="#15171F" BorderBrush="#2A2F3D" BorderThickness="1" CornerRadius="6" />
+                 Background="#15171F" BorderBrush="#2A2F3D" BorderThickness="1" CornerRadius="6">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="models:SongCatalogItem">
+              <TextBlock Text="{Binding DisplayLine}" TextTrimming="CharacterEllipsis" />
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
         <TextBlock x:Name="ListCountText" Grid.Row="1" Foreground="#8A94A8" FontSize="12" Text="표시: 0곡 | 선택: 0곡" />
       </Grid>
 

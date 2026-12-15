@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Text.Json.Serialization;
 
 namespace ArknightsEpDownloader.Models;
@@ -77,8 +78,13 @@ public sealed class MsrSongDetail
     public List<string> Artists { get; set; } = [];
 }
 
-public sealed class SongCatalogItem
+public sealed class SongCatalogItem : INotifyPropertyChanged
 {
+    private string? _koreanName;
+    private string? _koreanAlbumName;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     public string Cid { get; init; } = "";
     public string Name { get; init; } = "";
     public string AlbumCid { get; init; } = "";
@@ -88,8 +94,70 @@ public sealed class SongCatalogItem
     public bool IsOst { get; init; }
     public bool IsInstrumental { get; init; }
 
+    public string? KoreanName
+    {
+        get => _koreanName;
+        set
+        {
+            if (string.Equals(_koreanName, value, StringComparison.Ordinal)) return;
+            _koreanName = value;
+            OnPropertyChanged(nameof(KoreanName));
+            OnPropertyChanged(nameof(DisplayName));
+            OnPropertyChanged(nameof(DisplayLine));
+        }
+    }
+
+    public string? KoreanAlbumName
+    {
+        get => _koreanAlbumName;
+        set
+        {
+            if (string.Equals(_koreanAlbumName, value, StringComparison.Ordinal)) return;
+            _koreanAlbumName = value;
+            OnPropertyChanged(nameof(KoreanAlbumName));
+            OnPropertyChanged(nameof(DisplayAlbumName));
+            OnPropertyChanged(nameof(DisplayLine));
+        }
+    }
+
+    private void OnPropertyChanged(string name)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+
     public string KindTag => IsOst ? "OST" : "EP";
-    public string DisplayLine => $"[{KindTag}] {Name}  —  {AlbumName}";
+
+    public string DisplayName =>
+        !string.IsNullOrWhiteSpace(KoreanName) && !KoreanName.Equals(Name, StringComparison.OrdinalIgnoreCase)
+            ? $"{KoreanName} ({Name})"
+            : Name;
+
+    public string DisplayAlbumName =>
+        !string.IsNullOrWhiteSpace(KoreanAlbumName) && !KoreanAlbumName.Equals(AlbumName, StringComparison.OrdinalIgnoreCase)
+            ? $"{KoreanAlbumName} ({AlbumName})"
+            : AlbumName;
+
+    public string DisplayLine =>
+        AlbumName.Equals(Name, StringComparison.OrdinalIgnoreCase)
+            ? $"[{KindTag}] {DisplayName}"
+            : $"[{KindTag}] {DisplayName}  —  {DisplayAlbumName}";
+
+    public bool MatchesQuery(string query, string compactQuery)
+    {
+        return ContainsMatch(Name, query, compactQuery)
+            || ContainsMatch(KoreanName, query, compactQuery)
+            || ContainsMatch(AlbumName, query, compactQuery)
+            || ContainsMatch(KoreanAlbumName, query, compactQuery)
+            || ContainsMatch(Artists, query, compactQuery)
+            || ContainsMatch(Cid, query, compactQuery);
+    }
+
+    private static bool ContainsMatch(string? source, string query, string compactQuery)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return false;
+        if (source.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+        if (compactQuery.Length > 0 && source.Replace(" ", "").Contains(compactQuery, StringComparison.OrdinalIgnoreCase))
+            return true;
+        return false;
+    }
 
     public override string ToString() => DisplayLine;
 }

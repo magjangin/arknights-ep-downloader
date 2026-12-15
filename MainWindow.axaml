@@ -31,14 +31,43 @@
     </Grid>
 
     <!-- 본문 -->
-    <Grid Grid.Row="2" ColumnDefinitions="420,*" ColumnSpacing="12">
+    <Grid Grid.Row="2" ColumnDefinitions="450,*" ColumnSpacing="12">
       <!-- 좌측 곡 목록 -->
       <Grid Grid.Column="0" RowDefinitions="*,Auto" RowSpacing="6">
-        <ListBox x:Name="SongList" Grid.Row="0" SelectionMode="Multiple" SelectionChanged="OnSongSelectionChanged"
+        <ListBox x:Name="SongList" Grid.Row="0" SelectionMode="Multiple"
+                 SelectionChanged="OnSongSelectionChanged"
+                 ContainerPrepared="OnSongListContainerPrepared"
                  Background="#15171F" BorderBrush="#2A2F3D" BorderThickness="1" CornerRadius="6">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="8,5" />
+            </Style>
+          </ListBox.Styles>
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="models:SongCatalogItem">
-              <TextBlock Text="{Binding DisplayLine}" TextTrimming="CharacterEllipsis" />
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Border Grid.Column="0" Width="44" Height="44" CornerRadius="6" ClipToBounds="True"
+                        Background="#1E2230" BorderBrush="#31374B" BorderThickness="1">
+                  <Panel>
+                    <TextBlock Text="♪" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               FontSize="16" Foreground="#4B5368" />
+                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                  </Panel>
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                  <TextBlock Text="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold"
+                             Foreground="#F0F4FC" TextTrimming="CharacterEllipsis" />
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                    <Border Grid.Column="0" CornerRadius="3" Padding="5,1"
+                            Background="#2C2346" BorderBrush="#4C387D" BorderThickness="1"
+                            VerticalAlignment="Center">
+                      <TextBlock Text="{Binding KindTag}" FontSize="10" FontWeight="Bold" Foreground="#CFA8FF" />
+                    </Border>
+                    <TextBlock Grid.Column="1" Text="{Binding SubtitleLine}" FontSize="11.5"
+                               Foreground="#8B96AD" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  </Grid>
+                </StackPanel>
+              </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>

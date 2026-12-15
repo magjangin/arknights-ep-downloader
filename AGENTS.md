@@ -10,6 +10,8 @@
 - **기본 저장 폴더:** `%USERPROFILE%\Downloads\Arknights_EP_OGG` (`MainWindow.axaml.cs`).
 - **한국어 제목 현지화 & 검색 (`Services/TitleLocalizationService.cs`, `Assets/ko_titles.json`):**
   - 내장 사전(`ko_titles.json`, `EmbeddedResource`) + 사용자 오버라이드(`%LocalAppData%\ArknightsEpDownloader\ko_titles_user.json`) + 자동 번역 캐시(`ko_titles_cache.json`) 순으로 중문/일문 제목을 **`한국어 (원제)`** 형식으로 병기하고, 띄어쓰기 무시 한국어/원제/앨범명/아티스트 통합 검색을 지원.
+- **리듬게임 스타일 자켓 썸네일 리스트 (`Services/CoverThumbnailService.cs`, `MainWindow.axaml`):**
+  - 좌측 곡 목록 각 행에 44×44 자켓 썸네일 + 2줄(곡명 / `[EP]`·`[OST]` 배지 + 앨범·아티스트) 표시. `ContainerPrepared` 기반 지연 로딩 + `Bitmap.DecodeToWidth(96)` 메모리 절약 + `%LocalAppData%\ArknightsEpDownloader\thumb_cache\` 디스크 캐시.
 - **OGG 변환 파이프라인 (`Services/OggDownloadService.cs`):**
   - `ffmpeg.exe` 자동 탐색(`AppContext.BaseDirectory` → `C:\ffmpeg\bin\ffmpeg.exe` → `PATH`).
   - 원본 오디오를 `%TEMP%`로 내려받은 뒤 `ffmpeg -y -i <src> -vn -c:a libvorbis -q:a <4|6|8|10>` + `title`/`artist`/`album` 메타데이터로 `.ogg` 저장 후 임시 파일 자동 삭제.

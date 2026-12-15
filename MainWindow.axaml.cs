@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     private readonly MsrApiClient _api = new();
     private readonly OggDownloadService _downloader;
     private readonly TitleLocalizationService _titleLocalizer;
+    private readonly CoverThumbnailService _thumbnails;
     private readonly Dictionary<string, Bitmap> _coverCache = new(StringComparer.OrdinalIgnoreCase);
 
     private List<SongCatalogItem> _allSongs = [];
@@ -23,6 +24,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _downloadCts;
     private CancellationTokenSource? _previewCts;
     private CancellationTokenSource? _titleTranslateCts;
+    private readonly CancellationTokenSource _windowCts = new();
     private bool _isDownloading;
     private bool _suppressSelectionChanged;
 
@@ -31,6 +33,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _downloader = new OggDownloadService(_api);
         _titleLocalizer = new TitleLocalizationService(_downloader.Translator);
+        _thumbnails = new CoverThumbnailService(_api);
 
         var defaultDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -53,6 +56,9 @@ public partial class MainWindow : Window
             _downloadCts?.Cancel();
             _previewCts?.Cancel();
             _titleTranslateCts?.Cancel();
+            _windowCts.Cancel();
+            _windowCts.Dispose();
+            _thumbnails.Dispose();
             foreach (var bmp in _coverCache.Values) bmp.Dispose();
             _coverCache.Clear();
             _api.Dispose();
@@ -222,6 +228,31 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(dir)) return;
         Directory.CreateDirectory(dir);
         Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+    }
+
+    private void OnSongListContainerPrepared(object? sender, ContainerPreparedEventArgs e)
+    {
+        if (e.Container.DataContext is not SongCatalogItem item) return;
+        if (item.Thumbnail is not null || string.IsNullOrWhiteSpace(item.CoverUrl)) return;
+
+        if (_thumbnails.TryGetCached(item.CoverUrl, out var cached))
+        {
+            item.Thumbnail = cached;
+            return;
+        }
+
+        _ = LoadThumbnailForItemAsync(item, _windowCts.Token);
+    }
+
+    private async Task LoadThumbnailForItemAsync(SongCatalogItem item, CancellationToken ct)
+    {
+        var bmp = await _thumbnails.GetThumbnailAsync(item.CoverUrl, ct);
+        if (bmp is null || ct.IsCancellationRequested) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!ct.IsCancellationRequested)
+                item.Thumbnail = bmp;
+        });
     }
 
     private async void OnSongSelectionChanged(object? sender, SelectionChangedEventArgs e)

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
+using Avalonia.Media.Imaging;
 
 namespace ArknightsEpDownloader.Models;
 
@@ -82,6 +83,7 @@ public sealed class SongCatalogItem : INotifyPropertyChanged
 {
     private string? _koreanName;
     private string? _koreanAlbumName;
+    private Bitmap? _thumbnail;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -116,7 +118,19 @@ public sealed class SongCatalogItem : INotifyPropertyChanged
             _koreanAlbumName = value;
             OnPropertyChanged(nameof(KoreanAlbumName));
             OnPropertyChanged(nameof(DisplayAlbumName));
+            OnPropertyChanged(nameof(SubtitleLine));
             OnPropertyChanged(nameof(DisplayLine));
+        }
+    }
+
+    public Bitmap? Thumbnail
+    {
+        get => _thumbnail;
+        set
+        {
+            if (ReferenceEquals(_thumbnail, value)) return;
+            _thumbnail = value;
+            OnPropertyChanged(nameof(Thumbnail));
         }
     }
 
@@ -134,6 +148,11 @@ public sealed class SongCatalogItem : INotifyPropertyChanged
         !string.IsNullOrWhiteSpace(KoreanAlbumName) && !KoreanAlbumName.Equals(AlbumName, StringComparison.OrdinalIgnoreCase)
             ? $"{KoreanAlbumName} ({AlbumName})"
             : AlbumName;
+
+    public string SubtitleLine =>
+        AlbumName.Equals(Name, StringComparison.OrdinalIgnoreCase)
+            ? Artists
+            : $"{DisplayAlbumName}  ·  {Artists}";
 
     public string DisplayLine =>
         AlbumName.Equals(Name, StringComparison.OrdinalIgnoreCase)

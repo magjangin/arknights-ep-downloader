@@ -56,6 +56,7 @@
               <TextBlock x:Name="DetailInfoText" Grid.Row="2" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#B4BFD4" Text="좌측에서 1곡 이상 선택(Ctrl/Shift 다중 선택 가능) 후 OGG 다운로드를 누르세요." />
               <WrapPanel Grid.Row="3" Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
                 <Button x:Name="DownloadSelectedBtn" Content="선택 곡 OGG 다운로드" Click="OnDownloadSelectedClicked" IsEnabled="False" />
+                <Button x:Name="DownloadVideoBtn" Content="선택 곡 EP 영상(.mp4)" Click="OnDownloadVideoClicked" IsEnabled="False" />
                 <Button x:Name="DownloadAlbumBtn" Content="이 앨범 전체 OGG 다운로드" Click="OnDownloadAlbumClicked" IsEnabled="False" />
                 <Button x:Name="CancelBtn" Content="취소" Click="OnCancelClicked" IsEnabled="False" />
                 <Button Content="저장 폴더 열기" Click="OnOpenOutputFolderClicked" />
@@ -69,6 +70,7 @@
           <WrapPanel Orientation="Horizontal" ItemSpacing="14" LineSpacing="6" VerticalAlignment="Center">
             <CheckBox x:Name="SaveCoverCheck" Content="커버(.jpg) 저장" IsChecked="True" />
             <CheckBox x:Name="SaveLyricsCheck" Content="가사(.lrc) 저장" IsChecked="True" />
+            <CheckBox x:Name="DownloadVideoCheck" Content="EP 영상(.mp4) 함께 저장" IsChecked="False" />
             <CheckBox x:Name="GroupAlbumCheck" Content="앨범별 폴더 정리" IsChecked="True" />
             <CheckBox x:Name="SkipExistingCheck" Content="기존 파일 건너뛰기" IsChecked="True" />
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">

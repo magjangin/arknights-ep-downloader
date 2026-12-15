@@ -37,6 +37,10 @@ public partial class MainWindow : Window
         AppendLog(ffmpeg is not null
             ? $"ffmpeg 감지됨: {ffmpeg}"
             : "[경고] ffmpeg.exe를 찾지 못했습니다. PATH 또는 C:\\ffmpeg\\bin\\ffmpeg.exe를 확인하세요.");
+        var ytDlp = OggDownloadService.ResolveYtDlpPath();
+        AppendLog(ytDlp is not null
+            ? $"yt-dlp 감지됨: {ytDlp} (EP 영상 .mp4 지원)"
+            : "[안내] yt-dlp.exe 미감지 (MSR 공식 mvUrl이 있는 곡만 영상 다운로드 가능)");
 
         Opened += async (_, _) => await LoadCatalogAsync();
         Closed += (_, _) =>
@@ -111,6 +115,8 @@ public partial class MainWindow : Window
         {
             if (DownloadSelectedBtn is not null)
                 DownloadSelectedBtn.IsEnabled = selectedCount > 0;
+            if (DownloadVideoBtn is not null)
+                DownloadVideoBtn.IsEnabled = selectedCount > 0;
             if (DownloadAlbumBtn is not null)
                 DownloadAlbumBtn.IsEnabled = _currentSong is not null;
         }
@@ -256,7 +262,14 @@ public partial class MainWindow : Window
     {
         var items = SongList.SelectedItems?.OfType<SongCatalogItem>().ToList() ?? [];
         if (items.Count == 0) return;
-        await RunDownloadBatchAsync(items);
+        await RunDownloadBatchAsync(items, videoOnly: false);
+    }
+
+    private async void OnDownloadVideoClicked(object? sender, RoutedEventArgs e)
+    {
+        var items = SongList.SelectedItems?.OfType<SongCatalogItem>().ToList() ?? [];
+        if (items.Count == 0) return;
+        await RunDownloadBatchAsync(items, videoOnly: true);
     }
 
     private async void OnDownloadAlbumClicked(object? sender, RoutedEventArgs e)
@@ -270,7 +283,7 @@ public partial class MainWindow : Window
         if (items.Count == 0)
             items = _allSongs.Where(x => x.AlbumCid == albumCid).ToList();
 
-        await RunDownloadBatchAsync(items);
+        await RunDownloadBatchAsync(items, videoOnly: false);
     }
 
     private void OnCancelClicked(object? sender, RoutedEventArgs e)
@@ -288,13 +301,14 @@ public partial class MainWindow : Window
             OutputDirectory = (OutputDirBox.Text ?? "").Trim(),
             SaveCover = SaveCoverCheck.IsChecked ?? true,
             SaveLyrics = SaveLyricsCheck.IsChecked ?? true,
+            DownloadVideo = DownloadVideoCheck.IsChecked ?? false,
             GroupByAlbumFolder = GroupAlbumCheck.IsChecked ?? true,
             SkipExisting = SkipExistingCheck.IsChecked ?? true,
             OggQuality = qMap[idx]
         };
     }
 
-    private async Task RunDownloadBatchAsync(List<SongCatalogItem> targets)
+    private async Task RunDownloadBatchAsync(List<SongCatalogItem> targets, bool videoOnly)
     {
         if (_isDownloading || targets.Count == 0) return;
 
@@ -310,6 +324,7 @@ public partial class MainWindow : Window
         var ct = _downloadCts.Token;
 
         DownloadSelectedBtn.IsEnabled = false;
+        DownloadVideoBtn.IsEnabled = false;
         DownloadAlbumBtn.IsEnabled = false;
         RefreshBtn.IsEnabled = false;
         CancelBtn.IsEnabled = true;
@@ -317,8 +332,9 @@ public partial class MainWindow : Window
         DownloadProgress.Maximum = targets.Count;
         DownloadProgress.Value = 0;
         ProgressText.Text = $"0 / {targets.Count}";
-        StatusText.Text = $"다운로드 중 (0/{targets.Count})...";
-        AppendLog($"=== 총 {targets.Count}곡 OGG 다운로드 시작 (q={opts.OggQuality}) ===");
+        var modeLabel = videoOnly ? "EP 영상(.mp4)" : (opts.DownloadVideo ? "OGG + EP 영상" : $"OGG (q={opts.OggQuality})");
+        StatusText.Text = $"{modeLabel} 다운로드 중 (0/{targets.Count})...";
+        AppendLog($"=== 총 {targets.Count}곡 {modeLabel} 다운로드 시작 ===");
 
         int done = 0, ok = 0, skipped = 0, fail = 0;
 
@@ -327,11 +343,18 @@ public partial class MainWindow : Window
             foreach (var item in targets)
             {
                 ct.ThrowIfCancellationRequested();
-                var res = await _downloader.DownloadAsOggAsync(
-                    item,
-                    opts,
-                    msg => Dispatcher.UIThread.Post(() => AppendLog(msg)),
-                    ct);
+                var res = videoOnly
+                    ? await _downloader.DownloadEpVideoAsync(
+                        item,
+                        null,
+                        opts,
+                        msg => Dispatcher.UIThread.Post(() => AppendLog(msg)),
+                        ct)
+                    : await _downloader.DownloadAsOggAsync(
+                        item,
+                        opts,
+                        msg => Dispatcher.UIThread.Post(() => AppendLog(msg)),
+                        ct);
 
                 done++;
                 if (res.Success)

@@ -11,6 +11,9 @@
   - `ffmpeg.exe` 자동 탐색(`AppContext.BaseDirectory` → `C:\ffmpeg\bin\ffmpeg.exe` → `PATH`).
   - 원본 오디오를 `%TEMP%`로 내려받은 뒤 `ffmpeg -y -i <src> -vn -c:a libvorbis -q:a <4|6|8|10>` + `title`/`artist`/`album` 메타데이터로 `.ogg` 저장 후 임시 파일 자동 삭제.
   - 선택적으로 앨범 커버(`cover.*`)와 공식 가사(`.lrc`) 동시 저장.
+- **EP 영상(`.mp4`) 다운로드 파이프라인 (`DownloadEpVideoAsync`):**
+  - Monster Siren `detail.MvUrl` 직링크 우선, 비어 있으면 `yt-dlp.exe` 자동 탐색 후 `ytsearch5:Arknights EP <곡명>` 결과에서 공식 채널(`Arknights Official`, `Yostar`, `명일방주` 등) 점수화로 최적 영상 선택 후 최고 화질 `.mp4` 병합 저장.
+  - CLI 검증: `dotnet "bin\Release\net10.0\ArknightsEpDownloader.dll" --verify-video <출력폴더> "<곡명>"`
 - **빌드 / 패키징 / 검증:**
 ```powershell
 dotnet build "H:\source\repos\arknights-ep-downloader\ArknightsEpDownloader.csproj" -c Release

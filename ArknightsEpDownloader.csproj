@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -8,6 +8,7 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <AssemblyName>ArknightsEpDownloader</AssemblyName>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+      <DefaultItemExcludes>$(DefaultItemExcludes);ArknightsEpDownloader.Tests\**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />

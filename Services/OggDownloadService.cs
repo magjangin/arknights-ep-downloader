@@ -31,6 +31,35 @@ public sealed class OggDownloadService
         return candidates.FirstOrDefault(File.Exists);
     }
 
+    public static string? ResolveYtDlpPath()
+    {
+        var candidates = new List<string>
+        {
+            Path.Combine(AppContext.BaseDirectory, "yt-dlp.exe")
+        };
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var trimmed = dir.Trim().Trim('"');
+            if (!string.IsNullOrEmpty(trimmed))
+                candidates.Add(Path.Combine(trimmed, "yt-dlp.exe"));
+        }
+
+        var localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrEmpty(localApp))
+        {
+            var pyRoot = Path.Combine(localApp, "Programs", "Python");
+            if (Directory.Exists(pyRoot))
+            {
+                foreach (var pyDir in Directory.GetDirectories(pyRoot, "Python*"))
+                    candidates.Add(Path.Combine(pyDir, "Scripts", "yt-dlp.exe"));
+            }
+        }
+
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
     public static string SanitizeFileName(string name)
     {
         var invalid = Path.GetInvalidFileNameChars();
@@ -186,6 +215,14 @@ public sealed class OggDownloadService
 
             var sizeMb = new FileInfo(oggPath).Length / (1024.0 * 1024.0);
             onLog?.Invoke($"[완료] {safeSong}.ogg ({sizeMb:F2} MB)");
+
+            if (options.DownloadVideo)
+            {
+                var vidRes = await DownloadEpVideoAsync(item, detail, options, onLog, ct);
+                if (!vidRes.Success)
+                    onLog?.Invoke($"[영상 경고] {item.Name}: {vidRes.Message}");
+            }
+
             return new DownloadResult
             {
                 SongName = item.Name,
@@ -201,5 +238,207 @@ public sealed class OggDownloadService
                 try { File.Delete(tempSrc); } catch { }
             }
         }
+    }
+
+    private static readonly string[] OfficialUploaderHints =
+    [
+        "Arknights Official",
+        "Yostar",
+        "명일방주",
+        "アークナイツ",
+        "Hypergryph",
+        "Monster Siren",
+        "塞壬唱片",
+        "明日方舟"
+    ];
+
+    public async Task<DownloadResult> DownloadEpVideoAsync(
+        SongCatalogItem item,
+        MsrSongDetail? detail,
+        DownloadOptions options,
+        Action<string>? onLog = null,
+        CancellationToken ct = default)
+    {
+        var safeAlbum = SanitizeFileName(item.AlbumName);
+        var safeSong = SanitizeFileName(item.Name);
+
+        var targetDir = options.GroupByAlbumFolder
+            ? Path.Combine(options.OutputDirectory, safeAlbum)
+            : options.OutputDirectory;
+        Directory.CreateDirectory(targetDir);
+
+        var mp4Path = Path.Combine(targetDir, $"{safeSong}.mp4");
+        if (options.SkipExisting && File.Exists(mp4Path) && new FileInfo(mp4Path).Length > 0)
+        {
+            onLog?.Invoke($"[영상 건너뜀] {safeSong}.mp4 (이미 존재)");
+            return new DownloadResult
+            {
+                SongName = item.Name,
+                OutputPath = mp4Path,
+                Skipped = true,
+                Success = true,
+                Message = "이미 존재하여 건너뜀"
+            };
+        }
+
+        detail ??= await _api.FetchSongDetailAsync(item.Cid, ct);
+
+        // 1. Monster Siren 공식 mvUrl 우선
+        if (!string.IsNullOrWhiteSpace(detail?.MvUrl))
+        {
+            onLog?.Invoke($"[영상 다운로드] MSR 공식 MV: {item.Name}...");
+            using var resp = await _api.Http.GetAsync(detail.MvUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            resp.EnsureSuccessStatusCode();
+            await using var netStream = await resp.Content.ReadAsStreamAsync(ct);
+            await using var fileStream = new FileStream(mp4Path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+            await netStream.CopyToAsync(fileStream, ct);
+
+            var mb = new FileInfo(mp4Path).Length / (1024.0 * 1024.0);
+            onLog?.Invoke($"[영상 완료] {safeSong}.mp4 ({mb:F2} MB)");
+            return new DownloadResult
+            {
+                SongName = item.Name,
+                OutputPath = mp4Path,
+                Success = true,
+                Message = $"MSR MV 완료 ({mb:F2} MB)"
+            };
+        }
+
+        // 2. YouTube 공식 EP 영상 검색 (yt-dlp)
+        var ytDlp = ResolveYtDlpPath();
+        if (ytDlp is null)
+        {
+            return new DownloadResult
+            {
+                SongName = item.Name,
+                Success = false,
+                Message = "yt-dlp.exe를 찾을 수 없습니다."
+            };
+        }
+
+        var searchQuery = $"ytsearch5:Arknights EP {item.Name}";
+        onLog?.Invoke($"[영상 검색] YouTube: Arknights EP {item.Name}...");
+
+        var searchPsi = new ProcessStartInfo
+        {
+            FileName = ytDlp,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        searchPsi.ArgumentList.Add(searchQuery);
+        searchPsi.ArgumentList.Add("--flat-playlist");
+        searchPsi.ArgumentList.Add("--no-warnings");
+        searchPsi.ArgumentList.Add("--print");
+        searchPsi.ArgumentList.Add("%(id)s\t%(title)s\t%(uploader)s\t%(duration_string)s");
+
+        using var searchProc = Process.Start(searchPsi) ?? throw new InvalidOperationException("yt-dlp 검색 실행 실패");
+        var stdoutTask = searchProc.StandardOutput.ReadToEndAsync(ct);
+        var stderrTask = searchProc.StandardError.ReadToEndAsync(ct);
+        await searchProc.WaitForExitAsync(ct);
+        var stdout = await stdoutTask;
+        _ = await stderrTask;
+
+        var candidates = stdout
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split('\t'))
+            .Where(parts => parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[0]))
+            .Select(parts => new
+            {
+                Id = parts[0].Trim(),
+                Title = parts[1].Trim(),
+                Uploader = parts[2].Trim(),
+                Duration = parts.Length >= 4 ? parts[3].Trim() : ""
+            })
+            .ToList();
+
+        if (candidates.Count == 0)
+        {
+            return new DownloadResult
+            {
+                SongName = item.Name,
+                Success = false,
+                Message = "YouTube에서 일치하는 EP 영상을 찾지 못했습니다."
+            };
+        }
+
+        var best = candidates
+            .OrderByDescending(c => ScoreVideoCandidate(item.Name, c.Title, c.Uploader))
+            .First();
+
+        var videoUrl = $"https://www.youtube.com/watch?v={best.Id}";
+        onLog?.Invoke($"[영상 선택] {best.Title} ({best.Uploader}, {best.Duration})");
+
+        var dlPsi = new ProcessStartInfo
+        {
+            FileName = ytDlp,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        dlPsi.ArgumentList.Add("-f");
+        dlPsi.ArgumentList.Add("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b");
+        dlPsi.ArgumentList.Add("--merge-output-format");
+        dlPsi.ArgumentList.Add("mp4");
+        dlPsi.ArgumentList.Add("--no-warnings");
+        dlPsi.ArgumentList.Add("--force-overwrites");
+        var ffmpegPath = ResolveFfmpegPath();
+        if (ffmpegPath is not null)
+        {
+            dlPsi.ArgumentList.Add("--ffmpeg-location");
+            dlPsi.ArgumentList.Add(Path.GetDirectoryName(ffmpegPath)!);
+        }
+        dlPsi.ArgumentList.Add("-o");
+        dlPsi.ArgumentList.Add(mp4Path);
+        dlPsi.ArgumentList.Add(videoUrl);
+
+        using var dlProc = Process.Start(dlPsi) ?? throw new InvalidOperationException("yt-dlp 다운로드 실행 실패");
+        var dlOutTask = dlProc.StandardOutput.ReadToEndAsync(ct);
+        var dlErrTask = dlProc.StandardError.ReadToEndAsync(ct);
+        await dlProc.WaitForExitAsync(ct);
+        _ = await dlOutTask;
+        var dlErr = await dlErrTask;
+
+        if (dlProc.ExitCode != 0 || !File.Exists(mp4Path))
+        {
+            return new DownloadResult
+            {
+                SongName = item.Name,
+                Success = false,
+                Message = $"영상 다운로드 실패 (code={dlProc.ExitCode}): {dlErr.Split('\n').LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim()}"
+            };
+        }
+
+        var sizeMb2 = new FileInfo(mp4Path).Length / (1024.0 * 1024.0);
+        onLog?.Invoke($"[영상 완료] {safeSong}.mp4 ({sizeMb2:F2} MB)");
+        return new DownloadResult
+        {
+            SongName = item.Name,
+            OutputPath = mp4Path,
+            Success = true,
+            Message = $"영상 완료 ({sizeMb2:F2} MB)"
+        };
+    }
+
+    private static int ScoreVideoCandidate(string songName, string title, string uploader)
+    {
+        int score = 0;
+        if (OfficialUploaderHints.Any(h => uploader.Contains(h, StringComparison.OrdinalIgnoreCase)))
+            score += 50;
+        if (title.Contains(songName, StringComparison.OrdinalIgnoreCase))
+            score += 30;
+        if (title.Contains("Arknights", StringComparison.OrdinalIgnoreCase) || title.Contains("명일방주") || title.Contains("アークナイツ") || title.Contains("明日方舟"))
+            score += 20;
+        if (title.Contains("EP", StringComparison.OrdinalIgnoreCase))
+            score += 15;
+        if (title.Contains("Endfield", StringComparison.OrdinalIgnoreCase))
+            score -= 25;
+        if (title.Contains("Instrumental", StringComparison.OrdinalIgnoreCase) && !songName.Contains("Instrumental", StringComparison.OrdinalIgnoreCase))
+            score -= 20;
+        if (title.Contains("Cover", StringComparison.OrdinalIgnoreCase) || title.Contains("Piano", StringComparison.OrdinalIgnoreCase))
+            score -= 15;
+        return score;
     }
 }

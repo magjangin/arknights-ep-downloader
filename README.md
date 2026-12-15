@@ -8,10 +8,12 @@
 - 곡명·앨범명·아티스트 검색 및 다중 선택 일괄 다운로드 / 앨범 전체 다운로드
 - `ffmpeg` (`libvorbis`, 기본 `q=6` ~192kbps) 자동 변환 + 제목/아티스트/앨범 메타데이터 태깅
 - 앨범 커버(`cover.jpg`/`.png`) 및 공식 가사(`.lrc`) 미리보기·함께 저장
+- **공식 EP 가사 영상(`.mp4`) 다운로드:** Monster Siren `mvUrl` 우선, 없으면 `yt-dlp`로 YouTube 공식 채널(`Arknights Official - Yostar` 등)에서 자동 매칭 후 최고 화질 `.mp4` 저장
 
 ## 요구 사항
 - `.NET 10` 데스크톱 런타임
 - `ffmpeg.exe` (`PATH` 또는 `C:\ffmpeg\bin\ffmpeg.exe` 또는 실행 파일과 같은 폴더)
+- *(선택)* `yt-dlp.exe` — 공식 EP 영상(`.mp4`) 다운로드 시 사용 (`PATH` / Python `Scripts` / 실행 파일 폴더 자동 감지)
 
 ## 실행 및 패키징
 ```powershell

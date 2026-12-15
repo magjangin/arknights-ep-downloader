@@ -1,0 +1,18 @@
+# .NET / Avalonia build outputs
+bin/
+obj/
+publish/
+.vs/
+*.user
+*.suo
+*.cache
+*.log
+*.tmp
+
+# Rider / VS Code
+.idea/
+.vscode/
+
+# OS
+Thumbs.db
+.DS_Store

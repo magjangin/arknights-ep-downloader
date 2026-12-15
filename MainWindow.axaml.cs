@@ -1,0 +1,381 @@
+using System.Diagnostics;
+using System.Text;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using ArknightsEpDownloader.Models;
+using ArknightsEpDownloader.Services;
+
+namespace ArknightsEpDownloader;
+
+public partial class MainWindow : Window
+{
+    private readonly MsrApiClient _api = new();
+    private readonly OggDownloadService _downloader;
+    private readonly Dictionary<string, Bitmap> _coverCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private List<SongCatalogItem> _allSongs = [];
+    private List<SongCatalogItem> _filteredSongs = [];
+    private SongCatalogItem? _currentSong;
+    private CancellationTokenSource? _downloadCts;
+    private CancellationTokenSource? _previewCts;
+    private bool _isDownloading;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _downloader = new OggDownloadService(_api);
+
+        var defaultDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+            "Arknights_EP_OGG");
+        OutputDirBox.Text = defaultDir;
+
+        var ffmpeg = OggDownloadService.ResolveFfmpegPath();
+        AppendLog(ffmpeg is not null
+            ? $"ffmpeg 감지됨: {ffmpeg}"
+            : "[경고] ffmpeg.exe를 찾지 못했습니다. PATH 또는 C:\\ffmpeg\\bin\\ffmpeg.exe를 확인하세요.");
+
+        Opened += async (_, _) => await LoadCatalogAsync();
+        Closed += (_, _) =>
+        {
+            _downloadCts?.Cancel();
+            _previewCts?.Cancel();
+            foreach (var bmp in _coverCache.Values) bmp.Dispose();
+            _coverCache.Clear();
+            _api.Dispose();
+        };
+    }
+
+    private async Task LoadCatalogAsync()
+    {
+        RefreshBtn.IsEnabled = false;
+        StatusText.Text = "카탈로그 불러오는 중...";
+        try
+        {
+            _allSongs = await _api.FetchCatalogAsync();
+            var epCnt = _allSongs.Count(x => !x.IsOst);
+            var ostCnt = _allSongs.Count(x => x.IsOst);
+            StatusText.Text = $"총 {_allSongs.Count}곡 로드됨 (EP {epCnt} / OST {ostCnt})";
+            AppendLog($"Monster Siren Records 카탈로그 로드 완료: 총 {_allSongs.Count}곡 (EP {epCnt}, OST {ostCnt})");
+            ApplyFilter();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "카탈로그 로드 실패";
+            AppendLog($"[오류] 카탈로그 로드 실패: {ex.Message}");
+        }
+        finally
+        {
+            RefreshBtn.IsEnabled = true;
+        }
+    }
+
+    private void ApplyFilter()
+    {
+        if (SongList is null) return;
+
+        var query = (SearchBox?.Text ?? "").Trim();
+        var kindIdx = KindFilterBox?.SelectedIndex ?? 1;
+        var hideInst = HideInstCheck?.IsChecked ?? true;
+
+        IEnumerable<SongCatalogItem> seq = _allSongs;
+        if (kindIdx == 1) seq = seq.Where(x => !x.IsOst);
+        else if (kindIdx == 2) seq = seq.Where(x => x.IsOst);
+
+        if (hideInst) seq = seq.Where(x => !x.IsInstrumental);
+
+        if (!string.IsNullOrEmpty(query))
+        {
+            seq = seq.Where(x =>
+                x.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                x.AlbumName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                x.Artists.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                x.Cid.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        _filteredSongs = seq.ToList();
+        SongList.ItemsSource = _filteredSongs;
+        UpdateSelectionCounts();
+    }
+
+    private void UpdateSelectionCounts()
+    {
+        var selectedCount = SongList?.SelectedItems?.Count ?? 0;
+        if (ListCountText is not null)
+            ListCountText.Text = $"표시: {_filteredSongs.Count}곡 | 선택: {selectedCount}곡";
+
+        if (!_isDownloading)
+        {
+            if (DownloadSelectedBtn is not null)
+                DownloadSelectedBtn.IsEnabled = selectedCount > 0;
+            if (DownloadAlbumBtn is not null)
+                DownloadAlbumBtn.IsEnabled = _currentSong is not null;
+        }
+    }
+
+    private async void OnRefreshClicked(object? sender, RoutedEventArgs e)
+        => await LoadCatalogAsync();
+
+    private void OnFilterChanged(object? sender, RoutedEventArgs e)
+        => ApplyFilter();
+
+    private void OnSelectAllClicked(object? sender, RoutedEventArgs e)
+    {
+        SongList.SelectAll();
+        UpdateSelectionCounts();
+    }
+
+    private void OnClearSelectionClicked(object? sender, RoutedEventArgs e)
+    {
+        SongList.UnselectAll();
+        UpdateSelectionCounts();
+    }
+
+    private async void OnPickFolderClicked(object? sender, RoutedEventArgs e)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "OGG 저장 폴더 선택",
+            AllowMultiple = false
+        });
+        if (folders.Count > 0)
+        {
+            OutputDirBox.Text = folders[0].Path.LocalPath;
+        }
+    }
+
+    private void OnOpenOutputFolderClicked(object? sender, RoutedEventArgs e)
+    {
+        var dir = (OutputDirBox.Text ?? "").Trim();
+        if (string.IsNullOrEmpty(dir)) return;
+        Directory.CreateDirectory(dir);
+        Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+    }
+
+    private async void OnSongSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        _currentSong = SongList.SelectedItem as SongCatalogItem;
+        UpdateSelectionCounts();
+
+        if (_currentSong is null)
+        {
+            SongTitleText.Text = "곡을 선택하세요";
+            AlbumInfoText.Text = "Monster Siren Records (塞壬唱片) 공식 음원 → Vorbis OGG";
+            DetailInfoText.Text = "좌측에서 1곡 이상 선택 후 OGG 다운로드를 누르세요.";
+            CoverImage.Source = null;
+            NoCoverText.IsVisible = true;
+            LyricsBox.Text = "";
+            return;
+        }
+
+        var item = _currentSong;
+        SongTitleText.Text = item.Name;
+        AlbumInfoText.Text = $"[{item.KindTag}] {item.AlbumName}  |  {item.Artists}";
+        DetailInfoText.Text = $"CID: {item.Cid}  |  상세 정보 조회 중...";
+
+        _previewCts?.Cancel();
+        _previewCts = new CancellationTokenSource();
+        var ct = _previewCts.Token;
+
+        _ = LoadCoverAsync(item.CoverUrl, ct);
+
+        try
+        {
+            var detail = await _api.FetchSongDetailAsync(item.Cid, ct);
+            if (ct.IsCancellationRequested) return;
+
+            var ext = string.IsNullOrWhiteSpace(detail?.SourceUrl)
+                ? "없음"
+                : Path.GetExtension(new Uri(detail.SourceUrl).AbsolutePath).TrimStart('.').ToUpperInvariant();
+            var hasLyrics = !string.IsNullOrWhiteSpace(detail?.LyricUrl);
+            var albumSongCount = _allSongs.Count(x => x.AlbumCid == item.AlbumCid);
+
+            DetailInfoText.Text =
+                $"CID: {item.Cid}  |  원본 포맷: {ext} → Vorbis OGG 변환\n" +
+                $"앨범 수록곡: {albumSongCount}곡  |  공식 가사(.lrc): {(hasLyrics ? "있음" : "없음")}";
+
+            if (hasLyrics)
+            {
+                var lrc = await _api.FetchTextAsync(detail!.LyricUrl, ct);
+                if (!ct.IsCancellationRequested)
+                    LyricsBox.Text = lrc ?? "";
+            }
+            else
+            {
+                LyricsBox.Text = "(이 곡은 공식 가사 파일이 제공되지 않습니다.)";
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+                DetailInfoText.Text = $"상세 정보 조회 실패: {ex.Message}";
+        }
+    }
+
+    private async Task LoadCoverAsync(string? url, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            CoverImage.Source = null;
+            NoCoverText.IsVisible = true;
+            return;
+        }
+
+        if (_coverCache.TryGetValue(url, out var cached))
+        {
+            CoverImage.Source = cached;
+            NoCoverText.IsVisible = false;
+            return;
+        }
+
+        try
+        {
+            var bytes = await _api.FetchBytesAsync(url, ct);
+            if (ct.IsCancellationRequested || bytes is not { Length: > 0 }) return;
+            using var ms = new MemoryStream(bytes);
+            var bmp = new Bitmap(ms);
+            _coverCache[url] = bmp;
+            CoverImage.Source = bmp;
+            NoCoverText.IsVisible = false;
+        }
+        catch
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                CoverImage.Source = null;
+                NoCoverText.IsVisible = true;
+            }
+        }
+    }
+
+    private async void OnDownloadSelectedClicked(object? sender, RoutedEventArgs e)
+    {
+        var items = SongList.SelectedItems?.OfType<SongCatalogItem>().ToList() ?? [];
+        if (items.Count == 0) return;
+        await RunDownloadBatchAsync(items);
+    }
+
+    private async void OnDownloadAlbumClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_currentSong is null) return;
+        var albumCid = _currentSong.AlbumCid;
+        var hideInst = HideInstCheck.IsChecked ?? false;
+        var items = _allSongs
+            .Where(x => x.AlbumCid == albumCid && (!hideInst || !x.IsInstrumental))
+            .ToList();
+        if (items.Count == 0)
+            items = _allSongs.Where(x => x.AlbumCid == albumCid).ToList();
+
+        await RunDownloadBatchAsync(items);
+    }
+
+    private void OnCancelClicked(object? sender, RoutedEventArgs e)
+    {
+        _downloadCts?.Cancel();
+        AppendLog("[취소 요청됨] 현재 진행 중인 작업을 중단합니다...");
+    }
+
+    private DownloadOptions BuildDownloadOptions()
+    {
+        var qMap = new[] { 4, 6, 8, 10 };
+        var idx = Math.Clamp(QualityBox.SelectedIndex, 0, qMap.Length - 1);
+        return new DownloadOptions
+        {
+            OutputDirectory = (OutputDirBox.Text ?? "").Trim(),
+            SaveCover = SaveCoverCheck.IsChecked ?? true,
+            SaveLyrics = SaveLyricsCheck.IsChecked ?? true,
+            GroupByAlbumFolder = GroupAlbumCheck.IsChecked ?? true,
+            SkipExisting = SkipExistingCheck.IsChecked ?? true,
+            OggQuality = qMap[idx]
+        };
+    }
+
+    private async Task RunDownloadBatchAsync(List<SongCatalogItem> targets)
+    {
+        if (_isDownloading || targets.Count == 0) return;
+
+        var opts = BuildDownloadOptions();
+        if (string.IsNullOrWhiteSpace(opts.OutputDirectory))
+        {
+            AppendLog("[오류] 저장 폴더를 지정하세요.");
+            return;
+        }
+
+        _isDownloading = true;
+        _downloadCts = new CancellationTokenSource();
+        var ct = _downloadCts.Token;
+
+        DownloadSelectedBtn.IsEnabled = false;
+        DownloadAlbumBtn.IsEnabled = false;
+        RefreshBtn.IsEnabled = false;
+        CancelBtn.IsEnabled = true;
+
+        DownloadProgress.Maximum = targets.Count;
+        DownloadProgress.Value = 0;
+        ProgressText.Text = $"0 / {targets.Count}";
+        StatusText.Text = $"다운로드 중 (0/{targets.Count})...";
+        AppendLog($"=== 총 {targets.Count}곡 OGG 다운로드 시작 (q={opts.OggQuality}) ===");
+
+        int done = 0, ok = 0, skipped = 0, fail = 0;
+
+        try
+        {
+            foreach (var item in targets)
+            {
+                ct.ThrowIfCancellationRequested();
+                var res = await _downloader.DownloadAsOggAsync(
+                    item,
+                    opts,
+                    msg => Dispatcher.UIThread.Post(() => AppendLog(msg)),
+                    ct);
+
+                done++;
+                if (res.Success)
+                {
+                    if (res.Skipped) skipped++;
+                    else ok++;
+                }
+                else
+                {
+                    fail++;
+                    AppendLog($"[실패] {item.Name}: {res.Message}");
+                }
+
+                DownloadProgress.Value = done;
+                ProgressText.Text = $"{done} / {targets.Count}";
+                StatusText.Text = $"다운로드 중 ({done}/{targets.Count})...";
+            }
+
+            StatusText.Text = $"완료: 성공 {ok}, 건너뜀 {skipped}, 실패 {fail}";
+            AppendLog($"=== 배치 완료: 성공 {ok} / 건너뜀 {skipped} / 실패 {fail} ===");
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText.Text = $"취소됨 ({done}/{targets.Count})";
+            AppendLog($"=== 사용자 취소 ({done}/{targets.Count}) ===");
+        }
+        finally
+        {
+            _isDownloading = false;
+            CancelBtn.IsEnabled = false;
+            RefreshBtn.IsEnabled = true;
+            _downloadCts?.Dispose();
+            _downloadCts = null;
+            UpdateSelectionCounts();
+        }
+    }
+
+    private void AppendLog(string line)
+    {
+        var ts = DateTime.Now.ToString("HH:mm:ss");
+        var sb = new StringBuilder(LogBox.Text ?? "");
+        if (sb.Length > 0) sb.AppendLine();
+        sb.Append($"[{ts}] {line}");
+        LogBox.Text = sb.ToString();
+        LogBox.CaretIndex = LogBox.Text.Length;
+    }
+}

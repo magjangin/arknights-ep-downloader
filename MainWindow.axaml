@@ -1,0 +1,104 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ArknightsEpDownloader.MainWindow"
+        Title="Arknights EP Downloader (Monster Siren → OGG)"
+        Icon="/Assets/app.ico"
+        Width="1360" Height="840"
+        MinWidth="980" MinHeight="640"
+        Background="#16181F">
+  <Grid RowDefinitions="Auto,Auto,*" Margin="12" RowSpacing="10">
+    <!-- 상단 바: 저장 경로 & 새로고침 -->
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+      <TextBlock Grid.Column="0" VerticalAlignment="Center" Foreground="#B4BFD4" Text="저장 폴더:" />
+      <TextBox x:Name="OutputDirBox" Grid.Column="1" PlaceholderText="OGG 저장 폴더 경로" />
+      <Button Grid.Column="2" Content="폴더 선택" Click="OnPickFolderClicked" />
+      <Button x:Name="RefreshBtn" Grid.Column="3" Content="목록 새로고침" Click="OnRefreshClicked" />
+      <TextBlock x:Name="StatusText" Grid.Column="4" VerticalAlignment="Center" Margin="6,0,0,0" Foreground="#8A94A8" Text="준비 중..." />
+    </Grid>
+
+    <!-- 필터 바 -->
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+      <TextBox x:Name="SearchBox" Grid.Column="0" PlaceholderText="곡명 / 앨범명 / 아티스트 검색..." TextChanged="OnFilterChanged" />
+      <ComboBox x:Name="KindFilterBox" Grid.Column="1" Width="170" SelectedIndex="1" SelectionChanged="OnFilterChanged">
+        <ComboBoxItem Content="전체 (EP + OST)" />
+        <ComboBoxItem Content="EP만 (OST 제외)" />
+        <ComboBoxItem Content="OST만" />
+      </ComboBox>
+      <CheckBox x:Name="HideInstCheck" Grid.Column="2" Content="Instrumental 제외" IsChecked="True" IsCheckedChanged="OnFilterChanged" VerticalAlignment="Center" />
+      <Button Grid.Column="3" Content="목록 전체 선택" Click="OnSelectAllClicked" />
+      <Button Grid.Column="4" Content="선택 해제" Click="OnClearSelectionClicked" />
+    </Grid>
+
+    <!-- 본문 -->
+    <Grid Grid.Row="2" ColumnDefinitions="420,*" ColumnSpacing="12">
+      <!-- 좌측 곡 목록 -->
+      <Grid Grid.Column="0" RowDefinitions="*,Auto" RowSpacing="6">
+        <ListBox x:Name="SongList" Grid.Row="0" SelectionMode="Multiple" SelectionChanged="OnSongSelectionChanged"
+                 Background="#15171F" BorderBrush="#2A2F3D" BorderThickness="1" CornerRadius="6" />
+        <TextBlock x:Name="ListCountText" Grid.Row="1" Foreground="#8A94A8" FontSize="12" Text="표시: 0곡 | 선택: 0곡" />
+      </Grid>
+
+      <!-- 우측 상세 & 다운로드 제어 -->
+      <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="10">
+        <!-- 곡 정보 카드 -->
+        <Border Grid.Row="0" Padding="14" CornerRadius="8" Background="#1F222C" BorderBrush="#2E3342" BorderThickness="1">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
+            <Border Grid.Column="0" Width="180" Height="180" CornerRadius="8" ClipToBounds="True"
+                    Background="#14161D" BorderBrush="#343A4C" BorderThickness="1">
+              <Panel>
+                <TextBlock x:Name="NoCoverText" Text="NO COVER" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11" Foreground="#5B6478" />
+                <Image x:Name="CoverImage" Stretch="UniformToFill" />
+              </Panel>
+            </Border>
+            <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="6">
+              <TextBlock x:Name="SongTitleText" Grid.Row="0" FontSize="19" FontWeight="Bold" Foreground="#F4F7FC" Text="곡을 선택하세요" TextTrimming="CharacterEllipsis" />
+              <TextBlock x:Name="AlbumInfoText" Grid.Row="1" FontSize="13" Foreground="#9FB1D1" Text="Monster Siren Records (塞壬唱片) 공식 음원 → Vorbis OGG" TextTrimming="CharacterEllipsis" />
+              <TextBlock x:Name="DetailInfoText" Grid.Row="2" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#B4BFD4" Text="좌측에서 1곡 이상 선택(Ctrl/Shift 다중 선택 가능) 후 OGG 다운로드를 누르세요." />
+              <WrapPanel Grid.Row="3" Orientation="Horizontal" ItemSpacing="8" LineSpacing="6">
+                <Button x:Name="DownloadSelectedBtn" Content="선택 곡 OGG 다운로드" Click="OnDownloadSelectedClicked" IsEnabled="False" />
+                <Button x:Name="DownloadAlbumBtn" Content="이 앨범 전체 OGG 다운로드" Click="OnDownloadAlbumClicked" IsEnabled="False" />
+                <Button x:Name="CancelBtn" Content="취소" Click="OnCancelClicked" IsEnabled="False" />
+                <Button Content="저장 폴더 열기" Click="OnOpenOutputFolderClicked" />
+              </WrapPanel>
+            </Grid>
+          </Grid>
+        </Border>
+
+        <!-- 옵션 바 -->
+        <Border Grid.Row="1" Padding="10,8" CornerRadius="6" Background="#1B1E27" BorderBrush="#2A2F3D" BorderThickness="1">
+          <WrapPanel Orientation="Horizontal" ItemSpacing="14" LineSpacing="6" VerticalAlignment="Center">
+            <CheckBox x:Name="SaveCoverCheck" Content="커버(.jpg) 저장" IsChecked="True" />
+            <CheckBox x:Name="SaveLyricsCheck" Content="가사(.lrc) 저장" IsChecked="True" />
+            <CheckBox x:Name="GroupAlbumCheck" Content="앨범별 폴더 정리" IsChecked="True" />
+            <CheckBox x:Name="SkipExistingCheck" Content="기존 파일 건너뛰기" IsChecked="True" />
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <TextBlock VerticalAlignment="Center" Foreground="#B4BFD4" Text="OGG 음질:" />
+              <ComboBox x:Name="QualityBox" Width="150" SelectedIndex="1">
+                <ComboBoxItem Content="q=4 (~128kbps)" />
+                <ComboBoxItem Content="q=6 (~192kbps)" />
+                <ComboBoxItem Content="q=8 (~256kbps)" />
+                <ComboBoxItem Content="q=10 (최고음질)" />
+              </ComboBox>
+            </StackPanel>
+          </WrapPanel>
+        </Border>
+
+        <!-- 진행률 바 -->
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <ProgressBar x:Name="DownloadProgress" Grid.Column="0" Minimum="0" Maximum="100" Value="0" Height="14" />
+          <TextBlock x:Name="ProgressText" Grid.Column="1" VerticalAlignment="Center" Foreground="#9FB1D1" FontSize="12" Text="0 / 0" />
+        </Grid>
+
+        <!-- 로그 & 가사 탭 -->
+        <TabControl Grid.Row="3">
+          <TabItem Header="다운로드 로그">
+            <TextBox x:Name="LogBox" IsReadOnly="True" FontFamily="Consolas" AcceptsReturn="True" TextWrapping="Wrap" />
+          </TabItem>
+          <TabItem Header="가사 미리보기 (.lrc)">
+            <TextBox x:Name="LyricsBox" IsReadOnly="True" FontFamily="Consolas" AcceptsReturn="True" TextWrapping="Wrap" />
+          </TabItem>
+        </TabControl>
+      </Grid>
+    </Grid>
+  </Grid>
+</Window>

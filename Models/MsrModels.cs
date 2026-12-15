@@ -99,7 +99,9 @@ public sealed class DownloadOptions
     public string OutputDirectory { get; init; } = "";
     public bool SaveCover { get; init; } = true;
     public bool SaveLyrics { get; init; } = true;
+    public bool TranslateLyricsToKorean { get; init; } = true;
     public bool DownloadVideo { get; init; }
+    public bool PreferKoreanVideo { get; init; } = true;
     public bool GroupByAlbumFolder { get; init; } = true;
     public bool SkipExisting { get; init; } = true;
     public int OggQuality { get; init; } = 6;

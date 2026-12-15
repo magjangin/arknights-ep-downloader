@@ -6,11 +6,15 @@ namespace ArknightsEpDownloader.Services;
 public sealed class OggDownloadService
 {
     private readonly MsrApiClient _api;
+    private readonly LyricsTranslatorService _translator;
 
     public OggDownloadService(MsrApiClient api)
     {
         _api = api;
+        _translator = new LyricsTranslatorService(api.Http);
     }
+
+    public LyricsTranslatorService Translator => _translator;
 
     public static string? ResolveFfmpegPath()
     {
@@ -197,20 +201,7 @@ public sealed class OggDownloadService
 
             if (options.SaveLyrics && !string.IsNullOrWhiteSpace(detail.LyricUrl))
             {
-                var lrcPath = Path.Combine(targetDir, $"{safeSong}.lrc");
-                if (!File.Exists(lrcPath))
-                {
-                    try
-                    {
-                        var lrcText = await _api.FetchTextAsync(detail.LyricUrl, ct);
-                        if (!string.IsNullOrWhiteSpace(lrcText))
-                            await File.WriteAllTextAsync(lrcPath, lrcText, ct);
-                    }
-                    catch
-                    {
-                        // 가사 실패는 음원 다운로드 성공을 막지 않음
-                    }
-                }
+                await SaveLyricsFilesAsync(targetDir, safeSong, detail.LyricUrl, options, onLog, ct);
             }
 
             var sizeMb = new FileInfo(oggPath).Length / (1024.0 * 1024.0);
@@ -316,42 +307,27 @@ public sealed class OggDownloadService
             };
         }
 
-        var searchQuery = $"ytsearch5:Arknights EP {item.Name}";
-        onLog?.Invoke($"[영상 검색] YouTube: Arknights EP {item.Name}...");
+        var queries = new List<string>();
+        if (options.PreferKoreanVideo)
+            queries.Add($"ytsearch3:명일방주 EP {item.Name}");
+        queries.Add($"ytsearch5:Arknights EP {item.Name}");
 
-        var searchPsi = new ProcessStartInfo
+        var candidates = new List<(string Id, string Title, string Uploader, string Duration)>();
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var searchQuery in queries)
         {
-            FileName = ytDlp,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        searchPsi.ArgumentList.Add(searchQuery);
-        searchPsi.ArgumentList.Add("--flat-playlist");
-        searchPsi.ArgumentList.Add("--no-warnings");
-        searchPsi.ArgumentList.Add("--print");
-        searchPsi.ArgumentList.Add("%(id)s\t%(title)s\t%(uploader)s\t%(duration_string)s");
-
-        using var searchProc = Process.Start(searchPsi) ?? throw new InvalidOperationException("yt-dlp 검색 실행 실패");
-        var stdoutTask = searchProc.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = searchProc.StandardError.ReadToEndAsync(ct);
-        await searchProc.WaitForExitAsync(ct);
-        var stdout = await stdoutTask;
-        _ = await stderrTask;
-
-        var candidates = stdout
-            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => line.Split('\t'))
-            .Where(parts => parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[0]))
-            .Select(parts => new
+            onLog?.Invoke($"[영상 검색] {searchQuery.Split(':', 2)[1]}...");
+            var found = await SearchYouTubeAsync(ytDlp, searchQuery, ct);
+            foreach (var c in found)
             {
-                Id = parts[0].Trim(),
-                Title = parts[1].Trim(),
-                Uploader = parts[2].Trim(),
-                Duration = parts.Length >= 4 ? parts[3].Trim() : ""
-            })
-            .ToList();
+                if (seenIds.Add(c.Id))
+                    candidates.Add(c);
+            }
+            // 한국 공식 채널 [자막] 영상이 이미 잡혔으면 글로벌 검색 생략
+            if (options.PreferKoreanVideo && candidates.Any(c => ScoreVideoCandidate(item.Name, c.Title, c.Uploader, true) >= 140))
+                break;
+        }
 
         if (candidates.Count == 0)
         {
@@ -364,7 +340,7 @@ public sealed class OggDownloadService
         }
 
         var best = candidates
-            .OrderByDescending(c => ScoreVideoCandidate(item.Name, c.Title, c.Uploader))
+            .OrderByDescending(c => ScoreVideoCandidate(item.Name, c.Title, c.Uploader, options.PreferKoreanVideo))
             .First();
 
         var videoUrl = $"https://www.youtube.com/watch?v={best.Id}";
@@ -422,9 +398,89 @@ public sealed class OggDownloadService
         };
     }
 
-    private static int ScoreVideoCandidate(string songName, string title, string uploader)
+    public async Task SaveLyricsFilesAsync(
+        string targetDir,
+        string safeSong,
+        string lyricUrl,
+        DownloadOptions options,
+        Action<string>? onLog = null,
+        CancellationToken ct = default)
+    {
+        var lrcPath = Path.Combine(targetDir, $"{safeSong}.lrc");
+        var koLrcPath = Path.Combine(targetDir, $"{safeSong}.ko.lrc");
+        string? lrcText = null;
+
+        try
+        {
+            if (File.Exists(lrcPath))
+            {
+                lrcText = await File.ReadAllTextAsync(lrcPath, ct);
+            }
+            else
+            {
+                lrcText = await _api.FetchTextAsync(lyricUrl, ct);
+                if (!string.IsNullOrWhiteSpace(lrcText))
+                    await File.WriteAllTextAsync(lrcPath, lrcText, ct);
+            }
+
+            if (options.TranslateLyricsToKorean && !string.IsNullOrWhiteSpace(lrcText) && (!options.SkipExisting || !File.Exists(koLrcPath)))
+            {
+                onLog?.Invoke($"[가사 번역] {safeSong}.ko.lrc 생성 중...");
+                var koLrc = await _translator.TranslateLrcToKoreanBilingualAsync(lrcText, ct);
+                await File.WriteAllTextAsync(koLrcPath, koLrc, ct);
+                onLog?.Invoke($"[가사 완료] {safeSong}.ko.lrc");
+            }
+        }
+        catch (Exception ex)
+        {
+            onLog?.Invoke($"[가사 경고] {safeSong}: {ex.Message}");
+        }
+    }
+
+    private static async Task<List<(string Id, string Title, string Uploader, string Duration)>> SearchYouTubeAsync(
+        string ytDlp, string searchQuery, CancellationToken ct)
+    {
+        var searchPsi = new ProcessStartInfo
+        {
+            FileName = ytDlp,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        searchPsi.ArgumentList.Add(searchQuery);
+        searchPsi.ArgumentList.Add("--flat-playlist");
+        searchPsi.ArgumentList.Add("--no-warnings");
+        searchPsi.ArgumentList.Add("--print");
+        searchPsi.ArgumentList.Add("%(id)s\t%(title)s\t%(uploader)s\t%(duration_string)s");
+
+        using var searchProc = Process.Start(searchPsi) ?? throw new InvalidOperationException("yt-dlp 검색 실행 실패");
+        var stdoutTask = searchProc.StandardOutput.ReadToEndAsync(ct);
+        var stderrTask = searchProc.StandardError.ReadToEndAsync(ct);
+        await searchProc.WaitForExitAsync(ct);
+        var stdout = await stdoutTask;
+        _ = await stderrTask;
+
+        return stdout
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Split('\t'))
+            .Where(parts => parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[0]))
+            .Select(parts => (
+                Id: parts[0].Trim(),
+                Title: parts[1].Trim(),
+                Uploader: parts[2].Trim(),
+                Duration: parts.Length >= 4 ? parts[3].Trim() : ""
+            ))
+            .ToList();
+    }
+
+    private static int ScoreVideoCandidate(string songName, string title, string uploader, bool preferKorean)
     {
         int score = 0;
+        if (preferKorean && uploader.Contains("명일방주", StringComparison.OrdinalIgnoreCase))
+            score += 90;
+        if (preferKorean && (title.Contains("[자막]", StringComparison.OrdinalIgnoreCase) || title.Contains("한국어", StringComparison.OrdinalIgnoreCase)))
+            score += 35;
         if (OfficialUploaderHints.Any(h => uploader.Contains(h, StringComparison.OrdinalIgnoreCase)))
             score += 50;
         if (title.Contains(songName, StringComparison.OrdinalIgnoreCase))
@@ -435,6 +491,8 @@ public sealed class OggDownloadService
             score += 15;
         if (title.Contains("Endfield", StringComparison.OrdinalIgnoreCase))
             score -= 25;
+        if (title.Contains("1 Hour", StringComparison.OrdinalIgnoreCase) || title.Contains("1시간", StringComparison.OrdinalIgnoreCase))
+            score -= 40;
         if (title.Contains("Instrumental", StringComparison.OrdinalIgnoreCase) && !songName.Contains("Instrumental", StringComparison.OrdinalIgnoreCase))
             score -= 20;
         if (title.Contains("Cover", StringComparison.OrdinalIgnoreCase) || title.Contains("Piano", StringComparison.OrdinalIgnoreCase))

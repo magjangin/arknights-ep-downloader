@@ -7,8 +7,8 @@
 - `EP만 (OST 제외)` / `OST만` / `전체` 필터 및 `Instrumental 제외` 체크박스
 - 곡명·앨범명·아티스트 검색 및 다중 선택 일괄 다운로드 / 앨범 전체 다운로드
 - `ffmpeg` (`libvorbis`, 기본 `q=6` ~192kbps) 자동 변환 + 제목/아티스트/앨범 메타데이터 태깅
-- 앨범 커버(`cover.jpg`/`.png`) 및 공식 가사(`.lrc`) 미리보기·함께 저장
-- **공식 EP 가사 영상(`.mp4`) 다운로드:** Monster Siren `mvUrl` 우선, 없으면 `yt-dlp`로 YouTube 공식 채널(`Arknights Official - Yostar` 등)에서 자동 매칭 후 최고 화질 `.mp4` 저장
+- 앨범 커버(`cover.jpg`/`.png`) 및 공식 가사(`.lrc`) + **한국어 이중언어 번역 가사(`.ko.lrc`)** 자동 생성·미리보기
+- **공식 EP 가사 영상(`.mp4`) 다운로드:** Monster Siren `mvUrl` 우선, 없으면 `yt-dlp`로 **`명일방주 공식 채널`(`[자막] 명일방주 EP`) 한국어 자막 영상을 최우선** 검색(없으면 글로벌 `Arknights Official - Yostar` 폴백) 후 최고 화질 `.mp4` 저장
 
 ## 요구 사항
 - `.NET 10` 데스크톱 런타임

@@ -70,7 +70,9 @@
           <WrapPanel Orientation="Horizontal" ItemSpacing="14" LineSpacing="6" VerticalAlignment="Center">
             <CheckBox x:Name="SaveCoverCheck" Content="커버(.jpg) 저장" IsChecked="True" />
             <CheckBox x:Name="SaveLyricsCheck" Content="가사(.lrc) 저장" IsChecked="True" />
+            <CheckBox x:Name="TranslateKoCheck" Content="한국어 가사(.ko.lrc)" IsChecked="True" />
             <CheckBox x:Name="DownloadVideoCheck" Content="EP 영상(.mp4) 함께 저장" IsChecked="False" />
+            <CheckBox x:Name="PreferKrVideoCheck" Content="한국 공식 자막 영상 우선" IsChecked="True" />
             <CheckBox x:Name="GroupAlbumCheck" Content="앨범별 폴더 정리" IsChecked="True" />
             <CheckBox x:Name="SkipExistingCheck" Content="기존 파일 건너뛰기" IsChecked="True" />
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -96,8 +98,11 @@
           <TabItem Header="다운로드 로그">
             <TextBox x:Name="LogBox" IsReadOnly="True" FontFamily="Consolas" AcceptsReturn="True" TextWrapping="Wrap" />
           </TabItem>
-          <TabItem Header="가사 미리보기 (.lrc)">
+          <TabItem Header="가사 미리보기 (원문 .lrc)">
             <TextBox x:Name="LyricsBox" IsReadOnly="True" FontFamily="Consolas" AcceptsReturn="True" TextWrapping="Wrap" />
+          </TabItem>
+          <TabItem Header="한국어 번역 가사 (.ko.lrc)">
+            <TextBox x:Name="KoreanLyricsBox" IsReadOnly="True" FontFamily="Consolas" AcceptsReturn="True" TextWrapping="Wrap" />
           </TabItem>
         </TabControl>
       </Grid>

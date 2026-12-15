@@ -59,7 +59,9 @@ internal static class Program
             OutputDirectory = outDir,
             SaveCover = true,
             SaveLyrics = true,
+            TranslateLyricsToKorean = true,
             DownloadVideo = videoOnly,
+            PreferKoreanVideo = true,
             GroupByAlbumFolder = true,
             SkipExisting = false,
             OggQuality = 6
@@ -67,8 +69,17 @@ internal static class Program
 
         if (videoOnly)
         {
-            Console.WriteLine($"Testing EP Video download: [{target.KindTag}] {target.Name} ({target.AlbumName})");
-            var res = await downloader.DownloadEpVideoAsync(target, null, opts, Console.WriteLine);
+            Console.WriteLine($"Testing KR EP Video + Korean Lyrics: [{target.KindTag}] {target.Name} ({target.AlbumName})");
+            var detail = await api.FetchSongDetailAsync(target.Cid);
+            if (!string.IsNullOrWhiteSpace(detail?.LyricUrl))
+            {
+                var safeAlbum = OggDownloadService.SanitizeFileName(target.AlbumName);
+                var safeSong = OggDownloadService.SanitizeFileName(target.Name);
+                var tDir = Path.Combine(outDir, safeAlbum);
+                Directory.CreateDirectory(tDir);
+                await downloader.SaveLyricsFilesAsync(tDir, safeSong, detail.LyricUrl, opts, Console.WriteLine);
+            }
+            var res = await downloader.DownloadEpVideoAsync(target, detail, opts, Console.WriteLine);
             Console.WriteLine($"Result: Success={res.Success}, Output={res.OutputPath}, Msg={res.Message}");
             return res.Success ? 0 : 1;
         }

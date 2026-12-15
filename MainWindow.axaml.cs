@@ -174,6 +174,7 @@ public partial class MainWindow : Window
             CoverImage.Source = null;
             NoCoverText.IsVisible = true;
             LyricsBox.Text = "";
+            KoreanLyricsBox.Text = "";
             return;
         }
 
@@ -207,11 +208,34 @@ public partial class MainWindow : Window
             {
                 var lrc = await _api.FetchTextAsync(detail!.LyricUrl, ct);
                 if (!ct.IsCancellationRequested)
+                {
                     LyricsBox.Text = lrc ?? "";
+                    if (!string.IsNullOrWhiteSpace(lrc) && (TranslateKoCheck.IsChecked ?? true))
+                    {
+                        KoreanLyricsBox.Text = "한국어 가사 번역 중...";
+                        try
+                        {
+                            var koLrc = await _downloader.Translator.TranslateLrcToKoreanBilingualAsync(lrc, ct);
+                            if (!ct.IsCancellationRequested)
+                                KoreanLyricsBox.Text = koLrc;
+                        }
+                        catch (OperationCanceledException) { }
+                        catch (Exception tex)
+                        {
+                            if (!ct.IsCancellationRequested)
+                                KoreanLyricsBox.Text = $"(번역 실패: {tex.Message})";
+                        }
+                    }
+                    else
+                    {
+                        KoreanLyricsBox.Text = "(한국어 가사 번역 옵션이 꺼져 있습니다.)";
+                    }
+                }
             }
             else
             {
                 LyricsBox.Text = "(이 곡은 공식 가사 파일이 제공되지 않습니다.)";
+                KoreanLyricsBox.Text = "(공식 가사가 없어 번역할 수 없습니다.)";
             }
         }
         catch (OperationCanceledException) { }
@@ -301,7 +325,9 @@ public partial class MainWindow : Window
             OutputDirectory = (OutputDirBox.Text ?? "").Trim(),
             SaveCover = SaveCoverCheck.IsChecked ?? true,
             SaveLyrics = SaveLyricsCheck.IsChecked ?? true,
+            TranslateLyricsToKorean = TranslateKoCheck.IsChecked ?? true,
             DownloadVideo = DownloadVideoCheck.IsChecked ?? false,
+            PreferKoreanVideo = PreferKrVideoCheck.IsChecked ?? true,
             GroupByAlbumFolder = GroupAlbumCheck.IsChecked ?? true,
             SkipExisting = SkipExistingCheck.IsChecked ?? true,
             OggQuality = qMap[idx]

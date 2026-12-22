@@ -216,9 +216,9 @@ public partial class MainWindow : Window
             Title = "OGG 저장 폴더 선택",
             AllowMultiple = false
         });
-        if (folders.Count > 0)
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path)
         {
-            OutputDirBox.Text = folders[0].Path.LocalPath;
+            OutputDirBox.Text = path;
         }
     }
 
@@ -226,8 +226,15 @@ public partial class MainWindow : Window
     {
         var dir = (OutputDirBox.Text ?? "").Trim();
         if (string.IsNullOrEmpty(dir)) return;
-        Directory.CreateDirectory(dir);
-        Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+        try
+        {
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"[오류] 저장 폴더를 열 수 없습니다: {ex.Message}");
+        }
     }
 
     private void OnSongListContainerPrepared(object? sender, ContainerPreparedEventArgs e)
@@ -465,18 +472,27 @@ public partial class MainWindow : Window
             foreach (var item in targets)
             {
                 ct.ThrowIfCancellationRequested();
-                var res = videoOnly
-                    ? await _downloader.DownloadEpVideoAsync(
-                        item,
-                        null,
-                        opts,
-                        msg => Dispatcher.UIThread.Post(() => AppendLog(msg)),
-                        ct)
-                    : await _downloader.DownloadAsOggAsync(
-                        item,
-                        opts,
-                        msg => Dispatcher.UIThread.Post(() => AppendLog(msg)),
-                        ct);
+                DownloadResult res;
+                try
+                {
+                    res = videoOnly
+                        ? await _downloader.DownloadEpVideoAsync(
+                            item,
+                            null,
+                            opts,
+                            msg => Dispatcher.UIThread.Post(() => AppendLog(msg)),
+                            ct)
+                        : await _downloader.DownloadAsOggAsync(
+                            item,
+                            opts,
+                            msg => Dispatcher.UIThread.Post(() => AppendLog(msg)),
+                            ct);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    // 한 곡의 네트워크·디스크 오류로 나머지 곡이나 앱까지 멈추지 않게 한다.
+                    res = new DownloadResult { SongName = item.Name, Success = false, Message = ex.Message };
+                }
 
                 done++;
                 if (res.Success)

@@ -126,6 +126,8 @@ public sealed class OggDownloadService
         if (string.IsNullOrWhiteSpace(srcExt)) srcExt = ".wav";
 
         var tempSrc = Path.Combine(Path.GetTempPath(), $"msr_{item.Cid}_{Guid.NewGuid():N}{srcExt}");
+        // 끝까지 변환된 파일만 최종 이름을 갖게 한다. 취소·실패로 남은 반쪽 파일이 다음에 "이미 존재"로 건너뛰어진다.
+        var tempOgg = Path.Combine(targetDir, $"{safeSong}.part.ogg");
         try
         {
             onLog?.Invoke($"[다운로드] {item.Name} ({srcExt.TrimStart('.').ToUpperInvariant()})...");
@@ -161,22 +163,20 @@ public sealed class OggDownloadService
             psi.ArgumentList.Add($"artist={item.Artists}");
             psi.ArgumentList.Add("-metadata");
             psi.ArgumentList.Add($"album={item.AlbumName}");
-            psi.ArgumentList.Add(oggPath);
+            psi.ArgumentList.Add(tempOgg);
 
-            using var proc = Process.Start(psi) ?? throw new InvalidOperationException("ffmpeg 실행 실패");
-            var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-            await proc.WaitForExitAsync(ct);
-            var stderr = await stderrTask;
-
-            if (proc.ExitCode != 0 || !File.Exists(oggPath))
+            var (exitCode, _, stderr) = await RunToolAsync(psi, ct);
+            if (exitCode != 0 || !File.Exists(tempOgg))
             {
                 return new DownloadResult
                 {
                     SongName = item.Name,
                     Success = false,
-                    Message = $"ffmpeg 변환 실패 (code={proc.ExitCode}): {stderr.Split('\n').LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim()}"
+                    Message = $"ffmpeg 변환 실패 (code={exitCode}): {stderr.Split('\n').LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim()}"
                 };
             }
+
+            File.Move(tempOgg, oggPath, overwrite: true);
 
             if (options.SaveCover && !string.IsNullOrWhiteSpace(item.CoverUrl))
             {
@@ -192,7 +192,7 @@ public sealed class OggDownloadService
                         if (coverBytes is { Length: > 0 })
                             await File.WriteAllBytesAsync(coverPath, coverBytes, ct);
                     }
-                    catch
+                    catch (Exception) when (!ct.IsCancellationRequested)
                     {
                         // 커버 실패는 음원 다운로드 성공을 막지 않음
                     }
@@ -224,11 +224,38 @@ public sealed class OggDownloadService
         }
         finally
         {
-            if (File.Exists(tempSrc))
-            {
-                try { File.Delete(tempSrc); } catch { }
-            }
+            TryDelete(tempSrc);
+            TryDelete(tempOgg);
         }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>외부 도구를 끝까지 실행한다. 취소하면 프로세스(와 자식)도 함께 끝낸다.</summary>
+    public static async Task<(int ExitCode, string StdOut, string StdErr)> RunToolAsync(ProcessStartInfo psi, CancellationToken ct)
+    {
+        using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"{Path.GetFileName(psi.FileName)} 실행 실패");
+        var stdout = proc.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderr = proc.StandardError.ReadToEndAsync(CancellationToken.None);
+        try
+        {
+            await proc.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                proc.Kill(entireProcessTree: true);
+                await proc.WaitForExitAsync(CancellationToken.None);
+            }
+            catch (InvalidOperationException) { } // 그 사이 스스로 끝남
+            throw;
+        }
+        return (proc.ExitCode, await stdout, await stderr);
     }
 
     private static readonly string[] OfficialUploaderHints =
@@ -278,11 +305,22 @@ public sealed class OggDownloadService
         if (!string.IsNullOrWhiteSpace(detail?.MvUrl))
         {
             onLog?.Invoke($"[영상 다운로드] MSR 공식 MV: {item.Name}...");
-            using var resp = await _api.Http.GetAsync(detail.MvUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-            resp.EnsureSuccessStatusCode();
-            await using var netStream = await resp.Content.ReadAsStreamAsync(ct);
-            await using var fileStream = new FileStream(mp4Path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
-            await netStream.CopyToAsync(fileStream, ct);
+            var tempMp4 = mp4Path + ".part";
+            try
+            {
+                using (var resp = await _api.Http.GetAsync(detail.MvUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+                {
+                    resp.EnsureSuccessStatusCode();
+                    await using var netStream = await resp.Content.ReadAsStreamAsync(ct);
+                    await using var fileStream = new FileStream(tempMp4, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+                    await netStream.CopyToAsync(fileStream, ct);
+                }
+                File.Move(tempMp4, mp4Path, overwrite: true);
+            }
+            finally
+            {
+                TryDelete(tempMp4);
+            }
 
             var mb = new FileInfo(mp4Path).Length / (1024.0 * 1024.0);
             onLog?.Invoke($"[영상 완료] {safeSong}.mp4 ({mb:F2} MB)");
@@ -370,20 +408,14 @@ public sealed class OggDownloadService
         dlPsi.ArgumentList.Add(mp4Path);
         dlPsi.ArgumentList.Add(videoUrl);
 
-        using var dlProc = Process.Start(dlPsi) ?? throw new InvalidOperationException("yt-dlp 다운로드 실행 실패");
-        var dlOutTask = dlProc.StandardOutput.ReadToEndAsync(ct);
-        var dlErrTask = dlProc.StandardError.ReadToEndAsync(ct);
-        await dlProc.WaitForExitAsync(ct);
-        _ = await dlOutTask;
-        var dlErr = await dlErrTask;
-
-        if (dlProc.ExitCode != 0 || !File.Exists(mp4Path))
+        var (dlExitCode, _, dlErr) = await RunToolAsync(dlPsi, ct);
+        if (dlExitCode != 0 || !File.Exists(mp4Path))
         {
             return new DownloadResult
             {
                 SongName = item.Name,
                 Success = false,
-                Message = $"영상 다운로드 실패 (code={dlProc.ExitCode}): {dlErr.Split('\n').LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim()}"
+                Message = $"영상 다운로드 실패 (code={dlExitCode}): {dlErr.Split('\n').LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim()}"
             };
         }
 
@@ -431,7 +463,7 @@ public sealed class OggDownloadService
                 onLog?.Invoke($"[가사 완료] {safeSong}.ko.lrc");
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             onLog?.Invoke($"[가사 경고] {safeSong}: {ex.Message}");
         }
@@ -454,12 +486,7 @@ public sealed class OggDownloadService
         searchPsi.ArgumentList.Add("--print");
         searchPsi.ArgumentList.Add("%(id)s\t%(title)s\t%(uploader)s\t%(duration_string)s");
 
-        using var searchProc = Process.Start(searchPsi) ?? throw new InvalidOperationException("yt-dlp 검색 실행 실패");
-        var stdoutTask = searchProc.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = searchProc.StandardError.ReadToEndAsync(ct);
-        await searchProc.WaitForExitAsync(ct);
-        var stdout = await stdoutTask;
-        _ = await stderrTask;
+        var (_, stdout, _) = await RunToolAsync(searchPsi, ct);
 
         return stdout
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)

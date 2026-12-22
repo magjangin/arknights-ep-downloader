@@ -23,9 +23,25 @@ public sealed class DownloaderCoreTests
         var ost = new SongCatalogItem { Name = "Main Theme", AlbumName = "Event OST", IsOst = true };
 
         Assert.Equal("EP", ep.KindTag);
-        Assert.Equal("[EP] Your Star  —  Your Star", ep.DisplayLine);
+        Assert.Equal("[EP] Your Star", ep.DisplayLine); // 곡명과 앨범명이 같으면 한 번만 보인다
         Assert.Equal("OST", ost.KindTag);
         Assert.Equal("[OST] Main Theme  —  Event OST", ost.DisplayLine);
+    }
+
+    [Fact]
+    public async Task CancelledTool_IsKilledInsteadOfLeftRunning()
+    {
+        var marker = Path.Combine(Path.GetTempPath(), $"ark-tool-{Guid.NewGuid():N}.txt");
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var arg in new[] { "/c", "ping", "-n", "4", "127.0.0.1", ">nul", "&", "echo", "x", ">", marker }) psi.ArgumentList.Add(arg);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => OggDownloadService.RunToolAsync(psi, cts.Token));
+        await Task.Delay(4000);
+        Assert.False(File.Exists(marker));
     }
 
     [Fact]

@@ -62,7 +62,12 @@ public sealed class CoverThumbnailService : IDisposable
                     }, ct);
 
                     if (!_disposed)
-                        return _memoryCache.GetOrAdd(url, fromDisk);
+                    {
+                        var stored = _memoryCache.GetOrAdd(url, fromDisk);
+                        if (!ReferenceEquals(stored, fromDisk))
+                            fromDisk.Dispose();
+                        return stored;
+                    }
 
                     fromDisk.Dispose();
                     return null;
@@ -105,7 +110,12 @@ public sealed class CoverThumbnailService : IDisposable
             }, ct);
 
             if (!_disposed)
-                return _memoryCache.GetOrAdd(url, bmp);
+            {
+                var stored = _memoryCache.GetOrAdd(url, bmp);
+                if (!ReferenceEquals(stored, bmp))
+                    bmp.Dispose();
+                return stored;
+            }
 
             bmp.Dispose();
             return null;

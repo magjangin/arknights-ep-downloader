@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _previewCts;
     private CancellationTokenSource? _titleTranslateCts;
     private readonly CancellationTokenSource _windowCts = new();
+    private readonly StringBuilder _logBuilder = new();
     private bool _isDownloading;
     private bool _suppressSelectionChanged;
 
@@ -55,7 +56,11 @@ public partial class MainWindow : Window
         {
             _downloadCts?.Cancel();
             _previewCts?.Cancel();
+            _previewCts?.Dispose();
+            _previewCts = null;
             _titleTranslateCts?.Cancel();
+            _titleTranslateCts?.Dispose();
+            _titleTranslateCts = null;
             _windowCts.Cancel();
             _windowCts.Dispose();
             _thumbnails.Dispose();
@@ -80,8 +85,10 @@ public partial class MainWindow : Window
             ApplyFilter();
 
             _titleTranslateCts?.Cancel();
+            _titleTranslateCts?.Dispose();
             _titleTranslateCts = new CancellationTokenSource();
-            _ = TranslateMissingTitlesInBackgroundAsync(_allSongs, _titleTranslateCts.Token);
+            var titleCt = _titleTranslateCts.Token;
+            _ = TranslateMissingTitlesInBackgroundAsync(_allSongs, titleCt);
         }
         catch (Exception ex)
         {
@@ -211,14 +218,21 @@ public partial class MainWindow : Window
 
     private async void OnPickFolderClicked(object? sender, RoutedEventArgs e)
     {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        try
         {
-            Title = "OGG 저장 폴더 선택",
-            AllowMultiple = false
-        });
-        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path)
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "OGG 저장 폴더 선택",
+                AllowMultiple = false
+            });
+            if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path)
+            {
+                OutputDirBox.Text = path;
+            }
+        }
+        catch (Exception ex)
         {
-            OutputDirBox.Text = path;
+            AppendLog($"[오류] 폴더 선택 창을 열 수 없습니다: {ex.Message}");
         }
     }
 
@@ -287,6 +301,7 @@ public partial class MainWindow : Window
         DetailInfoText.Text = $"CID: {item.Cid}  |  상세 정보 조회 중...";
 
         _previewCts?.Cancel();
+        _previewCts?.Dispose();
         _previewCts = new CancellationTokenSource();
         var ct = _previewCts.Token;
 
@@ -371,7 +386,15 @@ public partial class MainWindow : Window
             if (ct.IsCancellationRequested || bytes is not { Length: > 0 }) return;
             using var ms = new MemoryStream(bytes);
             var bmp = new Bitmap(ms);
-            _coverCache[url] = bmp;
+            if (_coverCache.TryGetValue(url, out var existing))
+            {
+                bmp.Dispose();
+                bmp = existing;
+            }
+            else
+            {
+                _coverCache[url] = bmp;
+            }
             CoverImage.Source = bmp;
             NoCoverText.IsVisible = false;
         }
@@ -534,10 +557,10 @@ public partial class MainWindow : Window
     private void AppendLog(string line)
     {
         var ts = DateTime.Now.ToString("HH:mm:ss");
-        var sb = new StringBuilder(LogBox.Text ?? "");
-        if (sb.Length > 0) sb.AppendLine();
-        sb.Append($"[{ts}] {line}");
-        LogBox.Text = sb.ToString();
-        LogBox.CaretIndex = LogBox.Text.Length;
+        if (_logBuilder.Length > 0) _logBuilder.AppendLine();
+        _logBuilder.Append($"[{ts}] {line}");
+        var text = _logBuilder.ToString();
+        LogBox.Text = text;
+        LogBox.CaretIndex = text.Length;
     }
 }

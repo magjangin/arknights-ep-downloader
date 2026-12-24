@@ -44,7 +44,12 @@ public sealed class MsrApiClient : IDisposable
         var albums = albumsTask.Result?.Data ?? [];
         var songs = songsTask.Result?.Data?.List ?? [];
 
-        var albumMap = albums.ToDictionary(a => a.Cid, a => a, StringComparer.OrdinalIgnoreCase);
+        var albumMap = new Dictionary<string, MsrAlbum>(albums.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var album in albums)
+        {
+            if (!string.IsNullOrEmpty(album.Cid))
+                albumMap.TryAdd(album.Cid, album);
+        }
         var result = new List<SongCatalogItem>(songs.Count);
 
         foreach (var song in songs)

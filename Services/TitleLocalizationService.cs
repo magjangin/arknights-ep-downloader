@@ -217,7 +217,9 @@ public sealed class TitleLocalizationService
                 snapshot = new Dictionary<string, string>(_cache, StringComparer.Ordinal);
             }
             var json = JsonSerializer.Serialize(snapshot, WriteJsonOptions);
-            File.WriteAllText(_cachePath, json);
+            var tempPath = _cachePath + ".tmp";
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, _cachePath, overwrite: true);
         }
         catch
         {

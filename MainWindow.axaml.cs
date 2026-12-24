@@ -514,7 +514,8 @@ public partial class MainWindow : Window
             StatusText.Text = $"완료: 성공 {ok}, 건너뜀 {skipped}, 실패 {fail}";
             AppendLog($"=== 배치 완료: 성공 {ok} / 건너뜀 {skipped} / 실패 {fail} ===");
         }
-        catch (OperationCanceledException)
+        // 취소하는 순간 겹친 디스크·네트워크 오류도 여기서 끝낸다. 취소 예외만 잡으면 앱이 꺼진다.
+        catch (Exception) when (ct.IsCancellationRequested)
         {
             StatusText.Text = $"취소됨 ({done}/{targets.Count})";
             AppendLog($"=== 사용자 취소 ({done}/{targets.Count}) ===");

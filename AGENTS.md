@@ -35,3 +35,7 @@ dotnet "H:\source\repos\arknights-ep-downloader\bin\Release\net10.0\ArknightsEpD
 - `Styles/Hwa.axaml`은 도구 31곳이 함께 쓰는 공통 모양이다(버튼·탭 크기, 카드, 순서 번호, 빈 목록 안내). **이 저장소에서만 고치지 말 것.** 이 도구에만 필요한 모양은 `App.axaml`이나 화면 파일에 둔다. 강조색과 바탕색은 `App.axaml`의 `FluentTheme.Palettes`에 있다.
 - 빈 목록에는 다음에 할 일을 적는다(`StackPanel Classes="empty"`). 목록 항목 수 바인딩은 `IsVisible="{Binding !#목록이름.ItemCount}"`.
 - 화면 확인은 Avalonia.Headless로 실제 앱을 창 없이 띄워 그림으로 뽑아서 했다(어두운 테마). 마우스로 직접 눌러 보는 실기는 하지 않았다.
+
+## 취소와 오류가 겹칠 때 (2026-12-24)
+
+- `RunDownloadBatchAsync`의 바깥 `catch`는 예외 종류가 아니라 `ct.IsCancellationRequested`로 취소를 판단한다. 취소하는 순간 디스크·네트워크 오류가 함께 나면 `async void` 밖으로 새어 앱이 꺼질 수 있었다.

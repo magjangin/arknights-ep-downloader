@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -312,9 +313,9 @@ public partial class MainWindow : Window
             var detail = await _api.FetchSongDetailAsync(item.Cid, ct);
             if (ct.IsCancellationRequested) return;
 
-            var ext = string.IsNullOrWhiteSpace(detail?.SourceUrl)
-                ? "없음"
-                : Path.GetExtension(new Uri(detail.SourceUrl).AbsolutePath).TrimStart('.').ToUpperInvariant();
+            var ext = Uri.TryCreate(detail?.SourceUrl, UriKind.Absolute, out var sourceUri)
+                ? Path.GetExtension(sourceUri.AbsolutePath).TrimStart('.').ToUpperInvariant()
+                : "없음";
             var hasLyrics = !string.IsNullOrWhiteSpace(detail?.LyricUrl);
             var albumSongCount = _allSongs.Count(x => x.AlbumCid == item.AlbumCid);
 
@@ -556,7 +557,7 @@ public partial class MainWindow : Window
 
     private void AppendLog(string line)
     {
-        var ts = DateTime.Now.ToString("HH:mm:ss");
+        var ts = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
         if (_logBuilder.Length > 0) _logBuilder.AppendLine();
         _logBuilder.Append($"[{ts}] {line}");
         var text = _logBuilder.ToString();

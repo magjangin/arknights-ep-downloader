@@ -8,6 +8,7 @@ publish/
 *.cache
 *.log
 *.tmp
+*.part
 
 # Rider / VS Code
 .idea/

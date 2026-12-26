@@ -11,6 +11,8 @@ public sealed class DownloaderCoreTests
     [InlineData("Song: A/B*C?", "Song_ A_B_C_")]
     [InlineData("  trailing... ", "trailing")]
     [InlineData("   ", "untitled")]
+    [InlineData("CON", "_CON")]
+    [InlineData("nul.ogg", "_nul.ogg")]
     public void SanitizeFileName_RemovesInvalidWindowsCharacters(string input, string expected)
     {
         Assert.Equal(expected, OggDownloadService.SanitizeFileName(input));

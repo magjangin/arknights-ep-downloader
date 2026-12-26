@@ -10,7 +10,7 @@ public sealed class TitleLocalizationService
 {
     private const string EmbeddedResourceName = "ArknightsEpDownloader.Assets.ko_titles.json";
     private static readonly Regex CjkOrKanaRegex = new(@"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]", RegexOptions.Compiled);
-    private static readonly Regex InstSuffixRegex = new(@"\s*[\(\[]\s*(instrumental|inst\.?|伴奏)\s*[\)\]]\s*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex InstSuffixRegex = new(@"\s*[\(\[]\s*(instrumental|inst\.?|伴奏)\s*[\)\]]\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly JsonSerializerOptions WriteJsonOptions = new()
     {
         WriteIndented = true,
@@ -208,6 +208,7 @@ public sealed class TitleLocalizationService
 
     private void SaveCache()
     {
+        var tempPath = _cachePath + ".tmp";
         try
         {
             Directory.CreateDirectory(_cacheDir);
@@ -217,12 +218,12 @@ public sealed class TitleLocalizationService
                 snapshot = new Dictionary<string, string>(_cache, StringComparer.Ordinal);
             }
             var json = JsonSerializer.Serialize(snapshot, WriteJsonOptions);
-            var tempPath = _cachePath + ".tmp";
             File.WriteAllText(tempPath, json);
             File.Move(tempPath, _cachePath, overwrite: true);
         }
         catch
         {
+            try { File.Delete(tempPath); } catch { }
             // 캐시 저장 실패는 치명적이지 않음
         }
     }

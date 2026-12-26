@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using ArknightsEpDownloader.Models;
 
 namespace ArknightsEpDownloader.Services;
@@ -64,12 +65,37 @@ public sealed class OggDownloadService
         return candidates.FirstOrDefault(File.Exists);
     }
 
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     public static string SanitizeFileName(string name)
     {
         var invalid = Path.GetInvalidFileNameChars();
         var cleaned = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray()).Trim();
         cleaned = cleaned.TrimEnd('.', ' ');
-        return string.IsNullOrWhiteSpace(cleaned) ? "untitled" : cleaned;
+        if (string.IsNullOrWhiteSpace(cleaned))
+            return "untitled";
+
+        var baseName = cleaned.Split('.', 2)[0].TrimEnd(' ');
+        if (ReservedDeviceNames.Contains(baseName))
+            cleaned = "_" + cleaned;
+
+        return cleaned;
+    }
+
+    private static string GetUrlExtension(string url, string fallback)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            var ext = Path.GetExtension(uri.AbsolutePath);
+            if (!string.IsNullOrWhiteSpace(ext))
+                return ext;
+        }
+        return fallback;
     }
 
     public async Task<DownloadResult> DownloadAsOggAsync(
@@ -122,8 +148,7 @@ public sealed class OggDownloadService
             };
         }
 
-        var srcExt = Path.GetExtension(new Uri(detail.SourceUrl).AbsolutePath);
-        if (string.IsNullOrWhiteSpace(srcExt)) srcExt = ".wav";
+        var srcExt = GetUrlExtension(detail.SourceUrl, ".wav");
 
         var tempSrc = Path.Combine(Path.GetTempPath(), $"msr_{item.Cid}_{Guid.NewGuid():N}{srcExt}");
         // 끝까지 변환된 파일만 최종 이름을 갖게 한다. 취소·실패로 남은 반쪽 파일이 다음에 "이미 존재"로 건너뛰어진다.
@@ -156,7 +181,7 @@ public sealed class OggDownloadService
             psi.ArgumentList.Add("-c:a");
             psi.ArgumentList.Add("libvorbis");
             psi.ArgumentList.Add("-q:a");
-            psi.ArgumentList.Add(quality.ToString());
+            psi.ArgumentList.Add(quality.ToString(CultureInfo.InvariantCulture));
             psi.ArgumentList.Add("-metadata");
             psi.ArgumentList.Add($"title={item.Name}");
             psi.ArgumentList.Add("-metadata");
@@ -180,21 +205,28 @@ public sealed class OggDownloadService
 
             if (options.SaveCover && !string.IsNullOrWhiteSpace(item.CoverUrl))
             {
-                var coverExt = Path.GetExtension(new Uri(item.CoverUrl).AbsolutePath);
-                if (string.IsNullOrWhiteSpace(coverExt)) coverExt = ".jpg";
+                var coverExt = GetUrlExtension(item.CoverUrl, ".jpg");
                 var coverName = options.GroupByAlbumFolder ? $"cover{coverExt}" : $"{safeSong}{coverExt}";
                 var coverPath = Path.Combine(targetDir, coverName);
                 if (!File.Exists(coverPath))
                 {
+                    var tempCover = coverPath + ".tmp";
                     try
                     {
                         var coverBytes = await _api.FetchBytesAsync(item.CoverUrl, ct);
                         if (coverBytes is { Length: > 0 })
-                            await File.WriteAllBytesAsync(coverPath, coverBytes, ct);
+                        {
+                            await File.WriteAllBytesAsync(tempCover, coverBytes, ct);
+                            File.Move(tempCover, coverPath, overwrite: true);
+                        }
                     }
                     catch (Exception) when (!ct.IsCancellationRequested)
                     {
                         // 커버 실패는 음원 다운로드 성공을 막지 않음
+                    }
+                    finally
+                    {
+                        TryDelete(tempCover);
                     }
                 }
             }
@@ -226,6 +258,20 @@ public sealed class OggDownloadService
         {
             TryDelete(tempSrc);
             TryDelete(tempOgg);
+        }
+    }
+
+    private static async Task WriteTextAtomicAsync(string targetPath, string content, CancellationToken ct)
+    {
+        var tempPath = targetPath + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(tempPath, content, ct);
+            File.Move(tempPath, targetPath, overwrite: true);
+        }
+        finally
+        {
+            TryDelete(tempPath);
         }
     }
 
@@ -452,14 +498,14 @@ public sealed class OggDownloadService
             {
                 lrcText = await _api.FetchTextAsync(lyricUrl, ct);
                 if (!string.IsNullOrWhiteSpace(lrcText))
-                    await File.WriteAllTextAsync(lrcPath, lrcText, ct);
+                    await WriteTextAtomicAsync(lrcPath, lrcText, ct);
             }
 
             if (options.TranslateLyricsToKorean && !string.IsNullOrWhiteSpace(lrcText) && (!options.SkipExisting || !File.Exists(koLrcPath)))
             {
                 onLog?.Invoke($"[가사 번역] {safeSong}.ko.lrc 생성 중...");
                 var koLrc = await _translator.TranslateLrcToKoreanBilingualAsync(lrcText, ct);
-                await File.WriteAllTextAsync(koLrcPath, koLrc, ct);
+                await WriteTextAtomicAsync(koLrcPath, koLrc, ct);
                 onLog?.Invoke($"[가사 완료] {safeSong}.ko.lrc");
             }
         }

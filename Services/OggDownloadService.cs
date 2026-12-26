@@ -454,6 +454,9 @@ public sealed class OggDownloadService
         dlPsi.ArgumentList.Add("mp4");
         dlPsi.ArgumentList.Add("--no-warnings");
         dlPsi.ArgumentList.Add("--force-overwrites");
+        // 받기 전체 시간은 제한하지 않는다(느린 회선에서 정상 다운로드가 끊긴다). 응답이 없는 연결만 끊는다.
+        dlPsi.ArgumentList.Add("--socket-timeout");
+        dlPsi.ArgumentList.Add("30");
         var ffmpegPath = ResolveFfmpegPath();
         if (ffmpegPath is not null)
         {
@@ -464,7 +467,7 @@ public sealed class OggDownloadService
         dlPsi.ArgumentList.Add(mp4Path);
         dlPsi.ArgumentList.Add(videoUrl);
 
-        var (dlExitCode, _, dlErr) = await RunToolAsync(dlPsi, ct, TimeSpan.FromMinutes(15));
+        var (dlExitCode, _, dlErr) = await RunToolAsync(dlPsi, ct);
         if (dlExitCode != 0 || !File.Exists(mp4Path))
         {
             return new DownloadResult

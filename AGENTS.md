@@ -17,7 +17,7 @@
   - 원본 오디오를 `%TEMP%`로 내려받은 뒤 `ffmpeg -y -i <src> -vn -c:a libvorbis -q:a <4|6|8|10>` + `title`/`artist`/`album` 메타데이터로 `.ogg` 저장 후 임시 파일 자동 삭제.
   - 선택적으로 앨범 커버(`cover.*`), 공식 가사(`.lrc`), **한국어 이중언어 번역 가사(`.ko.lrc`, `Services/LyricsTranslatorService.cs` — 중복 줄 제거·이분 분할·450ms 요청 간격·429/503 지수 백오프 재시도)** 동시 저장 및 UI 탭 미리보기 지원.
   - **끝까지 만든 파일만 최종 이름을 갖는다**(`.part.ogg`/`.mp4.part` → 이름 바꾸기). 취소로 남은 반쪽 파일을 다음 실행이 "이미 존재"로 건너뛰던 문제를 막는다.
-  - **취소하면 `ffmpeg`·`yt-dlp`도 프로세스 트리째 끝낸다**(`RunToolAsync`). 기본 실행 타임아웃(`ffmpeg` 10분, `yt-dlp` 검색 1분·다운로드 15분)을 두며 종료 대기도 5초로 제한해 좀비 프로세스 고착을 막는다. 한 곡의 네트워크·디스크 오류는 실패로 세고 다음 곡으로 넘어간다.
+  - **취소하면 `ffmpeg`·`yt-dlp`도 프로세스 트리째 끝낸다**(`RunToolAsync`). 기본 실행 타임아웃(`ffmpeg` 10분, `yt-dlp` 검색 1분)을 두며, `yt-dlp` 다운로드는 전체 시간을 제한하지 않고 응답 없는 연결만 `--socket-timeout 30`으로 끊는다. 종료 대기도 5초로 제한해 좀비 프로세스 고착을 막는다. 한 곡의 네트워크·디스크 오류는 실패로 세고 다음 곡으로 넘어간다.
   - **파일명 정제(`SanitizeFileName`)**는 Windows 예약 장치명(`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1..9`, `LPT1..9`)과 끝 점/공백을 처리한다.
 - **EP 영상(`.mp4`) 다운로드 파이프라인 (`DownloadEpVideoAsync`):**
   - Monster Siren `detail.MvUrl` 직링크 우선, 비어 있으면 `yt-dlp.exe` 자동 탐색 후 `명일방주 공식 채널`(`[자막] 명일방주 EP`) 한국어 자막 영상을 최우선 검색(없으면 글로벌 `Arknights Official - Yostar` 폴백)해 최고 화질 `.mp4` 병합 저장.

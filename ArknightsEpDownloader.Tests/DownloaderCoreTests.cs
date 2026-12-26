@@ -13,6 +13,10 @@ public sealed class DownloaderCoreTests
     [InlineData("   ", "untitled")]
     [InlineData("CON", "_CON")]
     [InlineData("nul.ogg", "_nul.ogg")]
+    [InlineData("CONIN$", "_CONIN$")]
+    [InlineData("CONOUT$", "_CONOUT$")]
+    [InlineData("CONIN$.ogg", "_CONIN$.ogg")]
+    [InlineData("COM1 .txt", "_COM1 .txt")]
     public void SanitizeFileName_RemovesInvalidWindowsCharacters(string input, string expected)
     {
         Assert.Equal(expected, OggDownloadService.SanitizeFileName(input));
@@ -42,6 +46,22 @@ public sealed class DownloaderCoreTests
 
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => OggDownloadService.RunToolAsync(psi, cts.Token));
+        await Task.Delay(4000);
+        Assert.False(File.Exists(marker));
+    }
+
+    [Fact]
+    public async Task TimedOutTool_ThrowsTimeoutAndIsKilled()
+    {
+        var marker = Path.Combine(Path.GetTempPath(), $"ark-timeout-{Guid.NewGuid():N}.txt");
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var arg in new[] { "/c", "ping", "-n", "4", "127.0.0.1", ">nul", "&", "echo", "x", ">", marker }) psi.ArgumentList.Add(arg);
+
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            OggDownloadService.RunToolAsync(psi, CancellationToken.None, TimeSpan.FromMilliseconds(300)));
         await Task.Delay(4000);
         Assert.False(File.Exists(marker));
     }

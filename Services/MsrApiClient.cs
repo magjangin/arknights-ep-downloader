@@ -17,11 +17,13 @@ public sealed class MsrApiClient : IDisposable
 
     private static readonly Regex OstPattern = new(
         @"(^|[\s\-_:\[\(])ost($|[\s\-_:\]\)])|ost$|原声|soundtrack",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        TimeSpan.FromSeconds(1));
 
     private static readonly Regex InstPattern = new(
         @"\(instrumental\)|\[instrumental\]|\binstrumental\b|\binst\.?\b|伴奏",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        TimeSpan.FromSeconds(1));
 
     public MsrApiClient()
     {

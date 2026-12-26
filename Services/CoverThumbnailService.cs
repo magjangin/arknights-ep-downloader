@@ -12,6 +12,7 @@ public sealed class CoverThumbnailService : IDisposable
     private readonly SemaphoreSlim _netGate = new(6, 6);
     private readonly ConcurrentDictionary<string, Bitmap> _memoryCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Task<Bitmap?>> _inflight = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _cacheLock = new();
     private bool _disposed;
 
     public CoverThumbnailService(MsrApiClient api)
@@ -35,7 +36,7 @@ public sealed class CoverThumbnailService : IDisposable
 
     public Task<Bitmap?> GetThumbnailAsync(string? url, CancellationToken ct = default)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(url))
+        if (Volatile.Read(ref _disposed) || string.IsNullOrWhiteSpace(url))
             return Task.FromResult<Bitmap?>(null);
 
         if (_memoryCache.TryGetValue(url, out var cached))
@@ -61,16 +62,7 @@ public sealed class CoverThumbnailService : IDisposable
                         return Bitmap.DecodeToWidth(fs, 96);
                     }, ct);
 
-                    if (!_disposed)
-                    {
-                        var stored = _memoryCache.GetOrAdd(url, fromDisk);
-                        if (!ReferenceEquals(stored, fromDisk))
-                            fromDisk.Dispose();
-                        return stored;
-                    }
-
-                    fromDisk.Dispose();
-                    return null;
+                    return StoreOrDisposeBitmap(url, fromDisk);
                 }
                 catch
                 {
@@ -84,15 +76,16 @@ public sealed class CoverThumbnailService : IDisposable
             byte[]? bytes;
             try
             {
-                if (_disposed) return null;
+                if (Volatile.Read(ref _disposed)) return null;
                 bytes = await _api.FetchBytesAsync(url, ct);
             }
             finally
             {
-                _netGate.Release();
+                try { _netGate.Release(); }
+                catch (ObjectDisposedException) { }
             }
 
-            if (bytes is null || bytes.Length == 0 || _disposed)
+            if (bytes is null || bytes.Length == 0 || Volatile.Read(ref _disposed))
                 return null;
 
             // 디스크 캐시에 비동기 저장 (실패해도 무시)
@@ -109,16 +102,7 @@ public sealed class CoverThumbnailService : IDisposable
                 return Bitmap.DecodeToWidth(ms, 96);
             }, ct);
 
-            if (!_disposed)
-            {
-                var stored = _memoryCache.GetOrAdd(url, bmp);
-                if (!ReferenceEquals(stored, bmp))
-                    bmp.Dispose();
-                return stored;
-            }
-
-            bmp.Dispose();
-            return null;
+            return StoreOrDisposeBitmap(url, bmp);
         }
         catch
         {
@@ -137,13 +121,33 @@ public sealed class CoverThumbnailService : IDisposable
         return Path.Combine(_cacheDir, $"{name}.img");
     }
 
+    private Bitmap? StoreOrDisposeBitmap(string url, Bitmap bmp)
+    {
+        lock (_cacheLock)
+        {
+            if (_disposed)
+            {
+                bmp.Dispose();
+                return null;
+            }
+
+            var stored = _memoryCache.GetOrAdd(url, bmp);
+            if (!ReferenceEquals(stored, bmp))
+                bmp.Dispose();
+            return stored;
+        }
+    }
+
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        foreach (var bmp in _memoryCache.Values)
-            bmp.Dispose();
-        _memoryCache.Clear();
+        lock (_cacheLock)
+        {
+            if (_disposed) return;
+            Volatile.Write(ref _disposed, true);
+            foreach (var bmp in _memoryCache.Values)
+                bmp.Dispose();
+            _memoryCache.Clear();
+        }
         _netGate.Dispose();
     }
 }

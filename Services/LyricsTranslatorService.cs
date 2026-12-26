@@ -11,7 +11,7 @@ public sealed class LyricsTranslatorService
     private readonly SemaphoreSlim _rateLock = new(1, 1);
     private DateTimeOffset _lastRequestUtc = DateTimeOffset.MinValue;
 
-    private static readonly Regex LrcLineRegex = new(@"^((?:\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\])+)(.*)$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex LrcLineRegex = new(@"^((?:\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\])+)(.*)$", RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private static readonly TimeSpan MinRequestInterval = TimeSpan.FromMilliseconds(450);
     private static readonly int[] RetryBackoffSeconds = [2, 5, 10, 20];
 

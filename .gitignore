@@ -17,3 +17,13 @@ publish/
 # OS
 Thumbs.db
 .DS_Store
+
+# Secrets
+.env
+*.env
+*.key
+*.pem
+*.pfx
+*.p12
+secrets.json
+*_secret*.json

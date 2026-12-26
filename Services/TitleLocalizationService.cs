@@ -9,8 +9,8 @@ namespace ArknightsEpDownloader.Services;
 public sealed class TitleLocalizationService
 {
     private const string EmbeddedResourceName = "ArknightsEpDownloader.Assets.ko_titles.json";
-    private static readonly Regex CjkOrKanaRegex = new(@"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]", RegexOptions.Compiled);
-    private static readonly Regex InstSuffixRegex = new(@"\s*[\(\[]\s*(instrumental|inst\.?|伴奏)\s*[\)\]]\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+    private static readonly Regex CjkOrKanaRegex = new(@"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]", RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+    private static readonly Regex InstSuffixRegex = new(@"\s*[\(\[]\s*(instrumental|inst\.?|伴奏)\s*[\)\]]\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
     private static readonly JsonSerializerOptions WriteJsonOptions = new()
     {
         WriteIndented = true,

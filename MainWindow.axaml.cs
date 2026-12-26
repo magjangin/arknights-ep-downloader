@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private readonly StringBuilder _logBuilder = new();
     private bool _isDownloading;
     private bool _suppressSelectionChanged;
+    private bool _isClosed;
 
     public MainWindow()
     {
@@ -55,6 +56,7 @@ public partial class MainWindow : Window
         Opened += async (_, _) => await LoadCatalogAsync();
         Closed += (_, _) =>
         {
+            _isClosed = true;
             _downloadCts?.Cancel();
             _previewCts?.Cancel();
             _previewCts?.Dispose();
@@ -64,6 +66,8 @@ public partial class MainWindow : Window
             _titleTranslateCts = null;
             _windowCts.Cancel();
             _windowCts.Dispose();
+            CoverImage.Source = null;
+            foreach (var song in _allSongs) song.Thumbnail = null;
             _thumbnails.Dispose();
             foreach (var bmp in _coverCache.Values) bmp.Dispose();
             _coverCache.Clear();
@@ -73,11 +77,16 @@ public partial class MainWindow : Window
 
     private async Task LoadCatalogAsync()
     {
+        if (_isClosed) return;
         RefreshBtn.IsEnabled = false;
         StatusText.Text = "카탈로그 불러오는 중...";
         try
         {
-            _allSongs = await _api.FetchCatalogAsync();
+            var windowCt = _windowCts.Token;
+            var songs = await _api.FetchCatalogAsync(windowCt);
+            if (_isClosed || windowCt.IsCancellationRequested) return;
+
+            _allSongs = songs;
             _titleLocalizer.ApplyKnownTranslations(_allSongs);
             var epCnt = _allSongs.Count(x => !x.IsOst);
             var ostCnt = _allSongs.Count(x => x.IsOst);
@@ -91,14 +100,17 @@ public partial class MainWindow : Window
             var titleCt = _titleTranslateCts.Token;
             _ = TranslateMissingTitlesInBackgroundAsync(_allSongs, titleCt);
         }
+        catch (OperationCanceledException) when (_isClosed) { }
         catch (Exception ex)
         {
+            if (_isClosed) return;
             StatusText.Text = "카탈로그 로드 실패";
             AppendLog($"[오류] 카탈로그 로드 실패: {ex.Message}");
         }
         finally
         {
-            RefreshBtn.IsEnabled = true;
+            if (!_isClosed)
+                RefreshBtn.IsEnabled = true;
         }
     }
 
@@ -158,7 +170,7 @@ public partial class MainWindow : Window
                 songs,
                 onBatchApplied: () => Dispatcher.UIThread.Post(() =>
                 {
-                    if (ct.IsCancellationRequested) return;
+                    if (_isClosed || ct.IsCancellationRequested) return;
                     // ItemsSource를 재할당하지 않고 각 항목의 PropertyChanged만 발생시켜 스크롤 위치를 유지
                     _titleLocalizer.ApplyKnownTranslations(songs);
                     if (_currentSong is not null)
@@ -169,10 +181,13 @@ public partial class MainWindow : Window
                 }),
                 ct);
 
-            if (added > 0 && !ct.IsCancellationRequested)
+            if (added > 0 && !ct.IsCancellationRequested && !_isClosed)
             {
                 Dispatcher.UIThread.Post(() =>
-                    AppendLog($"[제목 번역] 미등록 중문/일문 제목 {added}건 한국어 캐시 저장 완료"));
+                {
+                    if (!_isClosed && !ct.IsCancellationRequested)
+                        AppendLog($"[제목 번역] 미등록 중문/일문 제목 {added}건 한국어 캐시 저장 완료");
+                });
             }
         }
         catch (OperationCanceledException) { }
@@ -226,6 +241,7 @@ public partial class MainWindow : Window
                 Title = "OGG 저장 폴더 선택",
                 AllowMultiple = false
             });
+            if (_isClosed) return;
             if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path)
             {
                 OutputDirBox.Text = path;
@@ -233,7 +249,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            AppendLog($"[오류] 폴더 선택 창을 열 수 없습니다: {ex.Message}");
+            if (!_isClosed)
+                AppendLog($"[오류] 폴더 선택 창을 열 수 없습니다: {ex.Message}");
         }
     }
 
@@ -254,6 +271,7 @@ public partial class MainWindow : Window
 
     private void OnSongListContainerPrepared(object? sender, ContainerPreparedEventArgs e)
     {
+        if (_isClosed) return;
         if (e.Container.DataContext is not SongCatalogItem item) return;
         if (item.Thumbnail is not null || string.IsNullOrWhiteSpace(item.CoverUrl)) return;
 
@@ -269,10 +287,10 @@ public partial class MainWindow : Window
     private async Task LoadThumbnailForItemAsync(SongCatalogItem item, CancellationToken ct)
     {
         var bmp = await _thumbnails.GetThumbnailAsync(item.CoverUrl, ct);
-        if (bmp is null || ct.IsCancellationRequested) return;
+        if (bmp is null || ct.IsCancellationRequested || _isClosed) return;
         Dispatcher.UIThread.Post(() =>
         {
-            if (!ct.IsCancellationRequested)
+            if (!ct.IsCancellationRequested && !_isClosed)
                 item.Thumbnail = bmp;
         });
     }
@@ -360,7 +378,7 @@ public partial class MainWindow : Window
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (!ct.IsCancellationRequested)
+            if (!ct.IsCancellationRequested && !_isClosed)
                 DetailInfoText.Text = $"상세 정보 조회 실패: {ex.Message}";
         }
     }
@@ -384,7 +402,7 @@ public partial class MainWindow : Window
         try
         {
             var bytes = await _api.FetchBytesAsync(url, ct);
-            if (ct.IsCancellationRequested || bytes is not { Length: > 0 }) return;
+            if (_isClosed || ct.IsCancellationRequested || bytes is not { Length: > 0 }) return;
             using var ms = new MemoryStream(bytes);
             var bmp = new Bitmap(ms);
             if (_coverCache.TryGetValue(url, out var existing))
@@ -401,7 +419,7 @@ public partial class MainWindow : Window
         }
         catch
         {
-            if (!ct.IsCancellationRequested)
+            if (!ct.IsCancellationRequested && !_isClosed)
             {
                 CoverImage.Source = null;
                 NoCoverText.IsVisible = true;
@@ -504,12 +522,12 @@ public partial class MainWindow : Window
                             item,
                             null,
                             opts,
-                            msg => Dispatcher.UIThread.Post(() => AppendLog(msg)),
+                            msg => Dispatcher.UIThread.Post(() => { if (!_isClosed) AppendLog(msg); }),
                             ct)
                         : await _downloader.DownloadAsOggAsync(
                             item,
                             opts,
-                            msg => Dispatcher.UIThread.Post(() => AppendLog(msg)),
+                            msg => Dispatcher.UIThread.Post(() => { if (!_isClosed) AppendLog(msg); }),
                             ct);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -541,17 +559,23 @@ public partial class MainWindow : Window
         // 취소하는 순간 겹친 디스크·네트워크 오류도 여기서 끝낸다. 취소 예외만 잡으면 앱이 꺼진다.
         catch (Exception) when (ct.IsCancellationRequested)
         {
-            StatusText.Text = $"취소됨 ({done}/{targets.Count})";
-            AppendLog($"=== 사용자 취소 ({done}/{targets.Count}) ===");
+            if (!_isClosed)
+            {
+                StatusText.Text = $"취소됨 ({done}/{targets.Count})";
+                AppendLog($"=== 사용자 취소 ({done}/{targets.Count}) ===");
+            }
         }
         finally
         {
             _isDownloading = false;
-            CancelBtn.IsEnabled = false;
-            RefreshBtn.IsEnabled = true;
             _downloadCts?.Dispose();
             _downloadCts = null;
-            UpdateSelectionCounts();
+            if (!_isClosed)
+            {
+                CancelBtn.IsEnabled = false;
+                RefreshBtn.IsEnabled = true;
+                UpdateSelectionCounts();
+            }
         }
     }
 

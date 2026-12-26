@@ -67,7 +67,7 @@ public sealed class OggDownloadService
 
     private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "CON", "PRN", "AUX", "NUL",
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
@@ -190,7 +190,7 @@ public sealed class OggDownloadService
             psi.ArgumentList.Add($"album={item.AlbumName}");
             psi.ArgumentList.Add(tempOgg);
 
-            var (exitCode, _, stderr) = await RunToolAsync(psi, ct);
+            var (exitCode, _, stderr) = await RunToolAsync(psi, ct, TimeSpan.FromMinutes(10));
             if (exitCode != 0 || !File.Exists(tempOgg))
             {
                 return new DownloadResult
@@ -281,24 +281,34 @@ public sealed class OggDownloadService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    /// <summary>외부 도구를 끝까지 실행한다. 취소하면 프로세스(와 자식)도 함께 끝낸다.</summary>
-    public static async Task<(int ExitCode, string StdOut, string StdErr)> RunToolAsync(ProcessStartInfo psi, CancellationToken ct)
+    /// <summary>외부 도구를 끝까지 실행한다. 취소하거나 타임아웃되면 프로세스(와 자식)도 함께 끝낸다.</summary>
+    public static async Task<(int ExitCode, string StdOut, string StdErr)> RunToolAsync(
+        ProcessStartInfo psi,
+        CancellationToken ct,
+        TimeSpan? timeout = null)
     {
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"{Path.GetFileName(psi.FileName)} 실행 실패");
         var stdout = proc.StandardOutput.ReadToEndAsync(CancellationToken.None);
         var stderr = proc.StandardError.ReadToEndAsync(CancellationToken.None);
+        using var timeoutCts = timeout is { } t ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
+        if (timeoutCts is not null && timeout is { } limit)
+            timeoutCts.CancelAfter(limit);
+        var effectiveCt = timeoutCts?.Token ?? ct;
         try
         {
-            await proc.WaitForExitAsync(ct);
+            await proc.WaitForExitAsync(effectiveCt);
         }
         catch (OperationCanceledException)
         {
             try
             {
                 proc.Kill(entireProcessTree: true);
-                await proc.WaitForExitAsync(CancellationToken.None);
+                using var killWaitCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await proc.WaitForExitAsync(killWaitCts.Token);
             }
-            catch (InvalidOperationException) { } // 그 사이 스스로 끝남
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException) { } // 그 사이 스스로 끝났거나 종료 대기 한도 초과
+            if (timeoutCts is not null && timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                throw new TimeoutException($"{Path.GetFileName(psi.FileName)} 실행 시간이 초과되었습니다 ({timeout}).");
             throw;
         }
         return (proc.ExitCode, await stdout, await stderr);
@@ -427,7 +437,7 @@ public sealed class OggDownloadService
             .OrderByDescending(c => ScoreVideoCandidate(item.Name, c.Title, c.Uploader, options.PreferKoreanVideo))
             .First();
 
-        var videoUrl = $"https://www.youtube.com/watch?v={best.Id}";
+        var videoUrl = $"https://www.youtube.com/watch?v={Uri.EscapeDataString(best.Id)}";
         onLog?.Invoke($"[영상 선택] {best.Title} ({best.Uploader}, {best.Duration})");
 
         var dlPsi = new ProcessStartInfo
@@ -454,7 +464,7 @@ public sealed class OggDownloadService
         dlPsi.ArgumentList.Add(mp4Path);
         dlPsi.ArgumentList.Add(videoUrl);
 
-        var (dlExitCode, _, dlErr) = await RunToolAsync(dlPsi, ct);
+        var (dlExitCode, _, dlErr) = await RunToolAsync(dlPsi, ct, TimeSpan.FromMinutes(15));
         if (dlExitCode != 0 || !File.Exists(mp4Path))
         {
             return new DownloadResult
@@ -532,7 +542,7 @@ public sealed class OggDownloadService
         searchPsi.ArgumentList.Add("--print");
         searchPsi.ArgumentList.Add("%(id)s\t%(title)s\t%(uploader)s\t%(duration_string)s");
 
-        var (_, stdout, _) = await RunToolAsync(searchPsi, ct);
+        var (_, stdout, _) = await RunToolAsync(searchPsi, ct, TimeSpan.FromMinutes(1));
 
         return stdout
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)

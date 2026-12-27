@@ -78,6 +78,7 @@ public sealed class MsrApiClient : IDisposable
             });
         }
 
+        OggDownloadService.MarkDuplicateNames(result);
         return result;
     }
 

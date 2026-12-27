@@ -23,6 +23,21 @@ public sealed class DownloaderCoreTests
     }
 
     [Fact]
+    public void MarkDuplicateNames_GivesEverySongItsOwnFile()
+    {
+        // 실제 목록에 있는 겹침: 같은 앨범의 두 곡, 서로 다른 앨범의 두 곡
+        SongCatalogItem[] songs =
+        [
+            new() { Cid = "880398", Name = "意难平", AlbumName = "A" }, new() { Cid = "232226", Name = "意难平", AlbumName = "A" },
+            new() { Cid = "125047", Name = "日常", AlbumName = "B" }, new() { Cid = "232255", Name = "日常", AlbumName = "C" },
+        ];
+        OggDownloadService.MarkDuplicateNames(songs);
+
+        Assert.Equal(["意难平 (880398)", "意难平", "日常", "日常"], songs.Select(s => OggDownloadService.FileStem(s, groupByAlbumFolder: true)));
+        Assert.Equal(["意难平 (880398)", "意难平", "日常", "日常 (232255)"], songs.Select(s => OggDownloadService.FileStem(s, groupByAlbumFolder: false)));
+    }
+
+    [Fact]
     public void SongCatalogItem_FormatsKindTagAndDisplayLine()
     {
         var ep = new SongCatalogItem { Name = "Your Star", AlbumName = "Your Star", IsOst = false };

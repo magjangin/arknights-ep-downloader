@@ -87,6 +87,26 @@ public sealed class OggDownloadService
         return cleaned;
     }
 
+    /// <summary>확장자를 뺀 파일명. 앨범 폴더로 나누지 않으면 다른 앨범의 같은 이름과도 겹치므로 따로 본다.</summary>
+    public static string FileStem(SongCatalogItem item, bool groupByAlbumFolder)
+        => SanitizeFileName(item.Name) + (groupByAlbumFolder ? item.AlbumFileSuffix : item.FlatFileSuffix);
+
+    /// <summary>
+    /// 이름이 같은 곡에 곡 번호를 붙인다. 전에는 같은 앨범의 "意难平" 두 곡 중 뒤엣것이 "이미 존재"로 빠져 받을 수 없었다.
+    /// 번호가 가장 작은 곡은 원래 이름을 그대로 써서 전에 받은 파일과 어긋나지 않는다.
+    /// </summary>
+    public static void MarkDuplicateNames(IEnumerable<SongCatalogItem> catalog)
+    {
+        var albumNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var flatNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in catalog.OrderBy(x => x.Cid, StringComparer.Ordinal))
+        {
+            var song = SanitizeFileName(item.Name);
+            item.AlbumFileSuffix = albumNames.Add($"{SanitizeFileName(item.AlbumName)}/{song}") ? "" : $" ({item.Cid})";
+            item.FlatFileSuffix = flatNames.Add(song) ? "" : $" ({item.Cid})";
+        }
+    }
+
     private static string GetUrlExtension(string url, string fallback)
     {
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -116,7 +136,7 @@ public sealed class OggDownloadService
         }
 
         var safeAlbum = SanitizeFileName(item.AlbumName);
-        var safeSong = SanitizeFileName(item.Name);
+        var safeSong = FileStem(item, options.GroupByAlbumFolder);
 
         var targetDir = options.GroupByAlbumFolder
             ? Path.Combine(options.OutputDirectory, safeAlbum)
@@ -334,7 +354,7 @@ public sealed class OggDownloadService
         CancellationToken ct = default)
     {
         var safeAlbum = SanitizeFileName(item.AlbumName);
-        var safeSong = SanitizeFileName(item.Name);
+        var safeSong = FileStem(item, options.GroupByAlbumFolder);
 
         var targetDir = options.GroupByAlbumFolder
             ? Path.Combine(options.OutputDirectory, safeAlbum)

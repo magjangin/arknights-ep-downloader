@@ -74,7 +74,7 @@ internal static class Program
             if (!string.IsNullOrWhiteSpace(detail?.LyricUrl))
             {
                 var safeAlbum = OggDownloadService.SanitizeFileName(target.AlbumName);
-                var safeSong = OggDownloadService.SanitizeFileName(target.Name);
+                var safeSong = OggDownloadService.FileStem(target, opts.GroupByAlbumFolder);
                 var tDir = Path.Combine(outDir, safeAlbum);
                 Directory.CreateDirectory(tDir);
                 await downloader.SaveLyricsFilesAsync(tDir, safeSong, detail.LyricUrl, opts, Console.WriteLine);

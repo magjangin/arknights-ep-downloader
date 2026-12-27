@@ -96,6 +96,10 @@ public sealed class SongCatalogItem : INotifyPropertyChanged
     public bool IsOst { get; init; }
     public bool IsInstrumental { get; init; }
 
+    /// <summary>파일명 뒤에 붙일 곡 번호. 같은 이름의 곡이 또 있을 때만 있다(OggDownloadService.MarkDuplicateNames).</summary>
+    public string AlbumFileSuffix { get; internal set; } = "";
+    public string FlatFileSuffix { get; internal set; } = "";
+
     public string? KoreanName
     {
         get => _koreanName;

@@ -579,11 +579,27 @@ public partial class MainWindow : Window
         }
     }
 
+    // TextBox는 바뀔 때마다 전체를 다시 배치한다. 수백 곡을 받으면 로그가 계속 길어지므로 끝부분만 보여 주고,
+    // 한꺼번에 온 줄은 한 번에 그린다.
+    private const int MaxLogChars = 40_000;
+    private bool _logRefreshPending;
+
     private void AppendLog(string line)
     {
         var ts = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
         if (_logBuilder.Length > 0) _logBuilder.AppendLine();
         _logBuilder.Append($"[{ts}] {line}");
+        if (_logRefreshPending) return;
+        _logRefreshPending = true;
+        DispatcherTimer.RunOnce(RefreshLog, TimeSpan.FromMilliseconds(100));
+    }
+
+    private void RefreshLog()
+    {
+        _logRefreshPending = false;
+        if (_isClosed) return;
+        if (_logBuilder.Length > MaxLogChars * 2)
+            _logBuilder.Remove(0, _logBuilder.Length - MaxLogChars);
         var text = _logBuilder.ToString();
         LogBox.Text = text;
         LogBox.CaretIndex = text.Length;

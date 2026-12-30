@@ -41,3 +41,8 @@ dotnet "H:\source\repos\arknights-ep-downloader\bin\Release\net10.0\ArknightsEpD
 ## 취소와 오류가 겹칠 때 (2026-12-24)
 
 - `RunDownloadBatchAsync`의 바깥 `catch`는 예외 종류가 아니라 `ct.IsCancellationRequested`로 취소를 판단한다. 취소하는 순간 디스크·네트워크 오류가 함께 나면 `async void` 밖으로 새어 앱이 꺼질 수 있었다.
+
+## 성능 (2026-12-30)
+
+- 로그는 `AppendLog`가 모으고 `RefreshLog`가 100 ms마다 한 번 그린다. 화면에는 끝 40,000자만 남는다. 한 줄마다 `TextBox.Text`를 늘리면 줄 수의 제곱으로 느려진다.
+- 테스트 프로젝트가 없어 빌드만 확인했다. 실제 창에서 눌러 보지는 않았다.

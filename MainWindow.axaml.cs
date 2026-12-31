@@ -17,7 +17,9 @@ public partial class MainWindow : Window
     private readonly OggDownloadService _downloader;
     private readonly TitleLocalizationService _titleLocalizer;
     private readonly CoverThumbnailService _thumbnails;
+    private const int MaxCoverCacheEntries = 48;
     private readonly Dictionary<string, Bitmap> _coverCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _coverCacheOrder = new();
 
     private List<SongCatalogItem> _allSongs = [];
     private List<SongCatalogItem> _filteredSongs = [];
@@ -79,6 +81,7 @@ public partial class MainWindow : Window
             _thumbnails.Dispose();
             foreach (var bmp in _coverCache.Values) bmp.Dispose();
             _coverCache.Clear();
+            _coverCacheOrder.Clear();
             _api.Dispose();
         };
     }
@@ -452,6 +455,8 @@ public partial class MainWindow : Window
             else
             {
                 _coverCache[url] = bmp;
+                _coverCacheOrder.Enqueue(url);
+                EvictCoverCacheIfNeeded(keep: bmp);
             }
             CoverImage.Source = bmp;
             NoCoverText.IsVisible = false;
@@ -463,6 +468,24 @@ public partial class MainWindow : Window
                 CoverImage.Source = null;
                 NoCoverText.IsVisible = true;
             }
+        }
+    }
+
+    private void EvictCoverCacheIfNeeded(Bitmap keep)
+    {
+        var checkedCount = _coverCacheOrder.Count;
+        while (_coverCache.Count > MaxCoverCacheEntries && checkedCount-- > 0 && _coverCacheOrder.Count > 0)
+        {
+            var oldestKey = _coverCacheOrder.Dequeue();
+            if (!_coverCache.TryGetValue(oldestKey, out var oldBmp))
+                continue;
+            if (ReferenceEquals(oldBmp, keep) || ReferenceEquals(oldBmp, CoverImage.Source))
+            {
+                _coverCacheOrder.Enqueue(oldestKey);
+                continue;
+            }
+            _coverCache.Remove(oldestKey);
+            oldBmp.Dispose();
         }
     }
 

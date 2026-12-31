@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _titleTranslateCts;
     private readonly CancellationTokenSource _windowCts = new();
     private readonly StringBuilder _logBuilder = new();
+    private readonly DispatcherTimer _searchDebounceTimer;
     private bool _isDownloading;
     private bool _suppressSelectionChanged;
     private bool _isClosed;
@@ -37,6 +38,12 @@ public partial class MainWindow : Window
         _downloader = new OggDownloadService(_api);
         _titleLocalizer = new TitleLocalizationService(_downloader.Translator);
         _thumbnails = new CoverThumbnailService(_api);
+        _searchDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _searchDebounceTimer.Tick += (_, _) =>
+        {
+            _searchDebounceTimer.Stop();
+            if (!_isClosed) ApplyFilter();
+        };
 
         var defaultDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -57,6 +64,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _isClosed = true;
+            _searchDebounceTimer.Stop();
             _downloadCts?.Cancel();
             _previewCts?.Cancel();
             _previewCts?.Dispose();
@@ -147,10 +155,18 @@ public partial class MainWindow : Window
 
             if (selectedCids is { Count: > 0 } && SongList.SelectedItems is not null)
             {
-                foreach (var song in _filteredSongs)
+                SongList.Selection.BeginBatchUpdate();
+                try
                 {
-                    if (selectedCids.Contains(song.Cid))
-                        SongList.SelectedItems.Add(song);
+                    for (var i = 0; i < _filteredSongs.Count; i++)
+                    {
+                        if (selectedCids.Contains(_filteredSongs[i].Cid))
+                            SongList.Selection.Select(i);
+                    }
+                }
+                finally
+                {
+                    SongList.Selection.EndBatchUpdate();
                 }
             }
         }
@@ -217,8 +233,23 @@ public partial class MainWindow : Window
     private async void OnRefreshClicked(object? sender, RoutedEventArgs e)
         => await LoadCatalogAsync();
 
+    private void OnSearchTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_isClosed) return;
+        _searchDebounceTimer.Stop();
+        if (string.IsNullOrWhiteSpace(SearchBox?.Text))
+        {
+            ApplyFilter();
+            return;
+        }
+        _searchDebounceTimer.Start();
+    }
+
     private void OnFilterChanged(object? sender, RoutedEventArgs e)
-        => ApplyFilter();
+    {
+        _searchDebounceTimer.Stop();
+        ApplyFilter();
+    }
 
     private void OnSelectAllClicked(object? sender, RoutedEventArgs e)
     {
@@ -403,8 +434,16 @@ public partial class MainWindow : Window
         {
             var bytes = await _api.FetchBytesAsync(url, ct);
             if (_isClosed || ct.IsCancellationRequested || bytes is not { Length: > 0 }) return;
-            using var ms = new MemoryStream(bytes);
-            var bmp = new Bitmap(ms);
+            var bmp = await Task.Run(() =>
+            {
+                using var ms = new MemoryStream(bytes);
+                return Bitmap.DecodeToWidth(ms, 360);
+            }, ct);
+            if (_isClosed || ct.IsCancellationRequested)
+            {
+                bmp.Dispose();
+                return;
+            }
             if (_coverCache.TryGetValue(url, out var existing))
             {
                 bmp.Dispose();

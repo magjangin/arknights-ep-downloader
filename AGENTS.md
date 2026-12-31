@@ -46,3 +46,8 @@ dotnet "H:\source\repos\arknights-ep-downloader\bin\Release\net10.0\ArknightsEpD
 
 - 로그는 `AppendLog`가 모으고 `RefreshLog`가 100 ms마다 한 번 그린다. 화면에는 끝 40,000자만 남는다. 한 줄마다 `TextBox.Text`를 늘리면 줄 수의 제곱으로 느려진다.
 - 테스트 프로젝트가 없어 빌드만 확인했다. 실제 창에서 눌러 보지는 않았다.
+
+## 성능 (2026-12-31)
+
+- 검색 입력(`OnSearchTextChanged`)에 150 ms `DispatcherTimer` 디바운스를 추가했다(빈 검색어·콤보/체크 필터는 즉시 반영, 창 종료 시 정지).
+- `ApplyFilter()`의 다중 선택 복원에 `SongList.Selection.BeginBatchUpdate()`/`EndBatchUpdate()`를 적용하고, 곡 상세 커버 디코딩을 백그라운드 `Bitmap.DecodeToWidth(ms, 360)`로 옮겨 UI 스레드 차단을 줄였다.
